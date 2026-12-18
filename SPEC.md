@@ -61,7 +61,7 @@ feel rendered natively on Android. Touch-first, but also usable with mouse/track
 | | |
 |---|---|
 | minSdk | 26 (Android 8.0) — covers the `hidepid` behavior baseline |
-| targetSdk | 36 (Android 16) |
+| targetSdk | 37 (Android 17, stable since June 2026 — user's main device runs it; F-Droid has no target requirement) |
 | ABIs | `arm64-v8a` (devices), `x86_64` (emulator). `armeabi-v7a` optional, decide at M5 |
 | Toolchain | Android NDK, **pinned ≥ r28** (r28+ emits 16 KB-page-aligned binaries by default — required for Android 15+ 16 KB-page devices; verify with `llvm-objdump -p` in CI) |
 | C++ standard | C++20 |
@@ -296,9 +296,10 @@ emulator and both physical devices in M0, and re-run at every milestone gate.**
    **doctest** (single-header, MIT). `ctest` runnable natively on Linux — no
    device needed. Fixture corruption cases (missing fields, weird values) are
    first-class tests.
-2. **VM emulator (primary pre-device target):** x86_64 AVD, API 36, headless
-   (`-no-window`), snapshots for fast boot; AVD disk on shared NAS storage
-   (user rule, see §11.3). `scripts/vm_setup_emulator.sh`
+2. **VM emulator (primary pre-device target):** x86_64 AVD, API 37 primary
+   (+ API 26 and 34 coverage images per §11.3), headless (`-no-window`),
+   snapshots for fast boot; AVD disk on shared NAS storage (user rule,
+   see §11.3). `scripts/vm_setup_emulator.sh`
    provisions: KVM check → cmdline-tools → system image → AVD → headless run →
    `adb` connect. Full app QA here before any physical device sees a build.
 3. **Physical devices (2×):** final gate per milestone. Checklist in
@@ -321,11 +322,11 @@ emulator and both physical devices in M0, and re-run at every milestone gate.**
 | Device | Role | Details |
 |---|---|---|
 | VM server (KVM host) | build host + headless emulator + host tests | **KVM verified 2026-12-18** (SVM flag, `kvm_amd` loaded, `/dev/kvm` usable without root); 32C/32T, ~124 GiB free RAM. Emulator + SDK provisioned by `scripts/vm_setup_emulator.sh` (M0). SDK/emulator are proprietary *test tooling* — never shipped in the APK. **All VM disks — including the emulator AVD — live on shared NAS storage over the VM server's 10G uplink** (user rule 2026-12-18); if AVD-on-NFS I/O underperforms, fall back to a local AVD disk and record it here |
-| Device 1 — Google Pixel 10 Pro XL, GrapheneOS | physical QA — hardened AOSP baseline | Android 16-based (API 36), no GMS (the app must never depend on Play services — it doesn't); F-Droid ships on GrapheneOS = natural install path; recent kernel, stock-like SELinux policy |
-| Device 2 — Samsung Galaxy XCover 5 (SM-G525F) | physical QA — heavy OEM variance | Android 14 (API 34, its final major version), One UI 6.x, Exynos mid-range — different OEM kernel (thermal/cpufreq node naming), small HD+ display (UI density). API 34 < targetSdk 36 → runs in compat mode; Android 15/16-only behavior (e.g. edge-to-edge enforcement) is testable on the emulator only |
+| Device 1 — Google Pixel 10 Pro XL, GrapheneOS | physical QA — hardened AOSP baseline | Android 17 (API 37) — user-confirmed Dec 2026; no GMS (the app must never depend on Play services — it doesn't); F-Droid ships on GrapheneOS = natural install path; recent kernel, stock-like SELinux policy. Large screen (sw≥600dp): Android 17 removes orientation/resizability opt-outs — the flexible UI spec (§6) already covers this |
+| Device 2 — Samsung Galaxy XCover 5 (SM-G525F) | physical QA — heavy OEM variance | Android 14 (API 34, its final major version), One UI 6.x, Exynos mid-range — different OEM kernel (thermal/cpufreq node naming), small HD+ display (UI density). API 34 < targetSdk 37 → runs in compat mode; Android 15–17-only behavior (e.g. edge-to-edge enforcement) is testable on the emulator only |
 
 Goal: support as many devices as possible (user). Beyond the two owned devices,
-the API-level matrix (min 26 / 34 / 36) on emulators plus post-release community
+the API-level matrix (min 26 / 34 / 37) on emulators plus post-release community
 reports widen coverage; exact OS builds on owned devices get confirmed by the
 M0 probe (`docs/DEVICES.md`).
 
@@ -371,7 +372,7 @@ license/permission invariants asserted by CI.
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.openmonitor"
     android:versionCode="1" android:versionName="0.0.1">
-  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37"/>
   <!-- NOTE: zero uses-permission entries, asserted in CI -->
   <application android:label="OpenMonitor"
                android:icon="@mipmap/ic_launcher"
