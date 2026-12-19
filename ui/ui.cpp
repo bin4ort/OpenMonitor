@@ -6,6 +6,7 @@
 
 #include "implot.h"
 
+#include "ui/icons/icon_font_data.h"
 #include "ui/placeholder_data.h"
 
 namespace om::ui {
@@ -21,6 +22,20 @@ void OmUiInit(UiContext& ctx, float ui_scale) {
     style.FontScaleDpi = ui_scale;      // font render scale (fonts bake per size)
 
     LoadUiFont(*ImGui::GetIO().Fonts, kBaseFontSize);
+    // Icon font — project rule: NO emoji/Unicode symbols as icons; every icon
+    // is a custom SVG source (assets/icons/*.svg) compiled into this minimal
+    // embedded TTF by scripts/make_icon_font.py (pipeline rationale + regen
+    // command in that script's docstring). FontDataOwnedByAtlas=false: the
+    // bytes are a static constexpr array that outlives the atlas, so ImGui
+    // must not free() them (it keeps the pointer for per-size re-bakes).
+    {
+        ImFontConfig icon_cfg;
+        icon_cfg.SizePixels = kBaseFontSize;
+        icon_cfg.FontDataOwnedByAtlas = false;
+        ctx.icon_font = ImGui::GetIO().Fonts->AddFontFromMemoryTTF(
+            const_cast<unsigned char*>(icons::kIconFontTtf), icons::kIconFontTtfSize,
+            kBaseFontSize, &icon_cfg, icons::kIconGlyphRanges);
+    }
     ImGui::GetIO().Fonts->Build();
 
     ImPlot::CreateContext();
@@ -38,6 +53,14 @@ void OmUiFrame(UiContext& ctx, float dt) {
 
     ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
+    // Keep content clear of the system navigation bar (bottom-clipping fix):
+    // the window still spans the full viewport (edge-to-edge background), but
+    // extra bottom window padding reserves the inset. The NDK (r30) exposes no
+    // WindowInsets C API, so the app shell passes a density-scaled 48 dp
+    // estimate (app/native_entry.cpp); SPEC's edge-to-edge decision stays open.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                        ImVec2(ImGui::GetStyle().WindowPadding.x,
+                               ImGui::GetStyle().WindowPadding.y + ctx.bottom_inset_px));
     ImGui::SetNextWindowSize(vp->WorkSize);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::Begin("OpenMonitor##main", nullptr,
@@ -49,6 +72,7 @@ void OmUiFrame(UiContext& ctx, float dt) {
     DrawTabContent(ctx.tabs, ctx);
     ImGui::EndChild();
     ImGui::End();
+    ImGui::PopStyleVar();
     ImGui::PopStyleVar();
 
     DrawSettingsOverlay(&ctx.tabs.settings_open, ctx.settings, ctx.colors);

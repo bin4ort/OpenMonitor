@@ -58,6 +58,18 @@ float ComputeUiScale(android_app* app) {
     return om::ui::ComputeUiScale(density);
 }
 
+// Navigation-bar inset estimate (bottom-clipping fix). The NDK (r30) exposes
+// no WindowInsets C API (verified against the sysroot) and the app is pure
+// native — no custom Java activity to bridge WindowInsets — so the app shell
+// passes a density-scaled 48 dp constant: the standard 3-button navigation-bar
+// height. SPEC's edge-to-edge decision stays open; when it lands, feed the
+// real WindowInsets in here instead of this estimate.
+float ComputeBottomInsetPx(android_app* app) {
+    int density = 160;
+    if (app->config != nullptr) density = AConfiguration_getDensity(app->config);
+    return 48.0f * static_cast<float>(density) / 160.0f;
+}
+
 bool InitEgl(android_app* app) {
     // EGL setup per the upstream example: RGB888 + depth24 window surface,
     // GLES 3 context, bound to the ANativeWindow.
@@ -152,6 +164,7 @@ void Init(android_app* app) {
 
     const float ui_scale = ComputeUiScale(app);
     om::ui::OmUiInit(g_ui, ui_scale);
+    g_ui.bottom_inset_px = ComputeBottomInsetPx(app);
 
     g_initialized = true;
     __android_log_print(ANDROID_LOG_INFO, kLogTag, "initialized (ui_scale=%.2f)", ui_scale);

@@ -29,6 +29,16 @@ void DrawHistoryGraph(const char* id, std::span<const GraphSeries> series,
     ImPlot::SetupAxis(ImAxis_Y1, cfg.y_unit, ImPlotAxisFlags_None);
     ImPlot::SetupAxis(ImAxis_X1, nullptr,
                       ImPlotAxisFlags_NoDecorations | ImPlotAxisFlags_NoGridLines);
+    // X = sample-index domain, right-aligned: the newest sample is pinned to
+    // the right edge and the visible window is exactly the available history
+    // [0, count-1]. Set EVERY frame with ImPlotCond_Always — ImPlot's automatic
+    // fit runs only once (on the first plotted frame, when the ring buffer
+    // holds just a handful of samples) and would freeze a degenerate domain,
+    // after which the trace can never span the window again and series render
+    // as disconnected stray segments. Once the ring reaches capacity the window
+    // becomes a true fixed-length scrolling view (last N samples).
+    const float x_max = static_cast<float>(std::max(1, max_count - 1));
+    ImPlot::SetupAxisLimits(ImAxis_X1, 0.0f, x_max, ImPlotCond_Always);
     if (!cfg.auto_scale)
         ImPlot::SetupAxisLimits(ImAxis_Y1, cfg.y_min, cfg.y_max, ImPlotCond_Always);
 

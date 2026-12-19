@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 OpenMonitor contributors
 #include "ui/tabs/tab_shell.h"
 
-#include <cmath>
-
+#include "ui/icons/icon_font_data.h"
 #include "ui/tabs/tab_coming_soon.h"
 #include "ui/tabs/tab_cpu.h"
 #include "ui/tabs/tab_mem.h"
@@ -42,20 +41,10 @@ namespace {
 
 ImU32 ToU32(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); }
 
-// Minimal gear icon (circle + teeth + hub) — font-independent, so the ⚙ in
-// SPEC §6 renders identically everywhere.
-void DrawGearIcon(ImDrawList* dl, ImVec2 center, float radius, ImU32 color) {
-    dl->AddCircle(center, radius, color, 16, 2.0f);
-    for (int k = 0; k < 8; ++k) {
-        const float angle = k * 3.14159265f / 4.0f;
-        const ImVec2 inner(center.x + std::cos(angle) * radius * 0.8f,
-                           center.y + std::sin(angle) * radius * 0.8f);
-        const ImVec2 outer(center.x + std::cos(angle) * radius * 1.35f,
-                           center.y + std::sin(angle) * radius * 1.35f);
-        dl->AddLine(inner, outer, color, 2.0f);
-    }
-    dl->AddCircle(center, radius * 0.35f, color, 12, 2.0f);
-}
+// Icon-font scale for the settings gear (multiplier on kBaseFontSize — the
+// same PushFont pattern the headline text uses). Tuned so the glyph's ink
+// (~88% of the em) reads at roughly the old freehand gear's visual size.
+constexpr float kGearIconScale = 1.7f;
 
 } // namespace
 
@@ -87,15 +76,25 @@ void DrawTabBar(TabShellState& state, UiContext& ctx) {
         ImGui::SameLine();
     }
 
-    // Settings gear pinned to the right edge of the window.
+    // Settings gear pinned to the right edge of the window. Rendered from the
+    // embedded icon font (source: assets/icons/gear.svg -> scripts/
+    // make_icon_font.py). Project rule: icons are custom SVG sources, never
+    // emoji/Unicode symbols — pipeline rationale in that script's docstring.
     const float right_edge =
         ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x;
     ImGui::SetCursorScreenPos(ImVec2(right_edge - bar_h, row_y));
     ImGui::InvisibleButton("##settings_gear", ImVec2(bar_h, bar_h));
     const bool gear_active =
         ImGui::IsItemActive() || ImGui::IsItemHovered() || state.settings_open;
-    DrawGearIcon(dl, ImVec2(right_edge - bar_h * 0.5f, row_y + bar_h * 0.5f), bar_h * 0.28f,
-                 ToU32(gear_active ? colors.accent : colors.text_dim));
+    if (ctx.icon_font != nullptr) {
+        ImGui::PushFont(ctx.icon_font, kBaseFontSize * kGearIconScale);
+        const ImVec2 gear_size = ImGui::CalcTextSize(icons::kGearUtf8);
+        dl->AddText(ImVec2(right_edge - bar_h * 0.5f - gear_size.x * 0.5f,
+                           row_y + bar_h * 0.5f - gear_size.y * 0.5f),
+                    ToU32(gear_active ? colors.accent : colors.text_dim),
+                    icons::kGearUtf8);
+        ImGui::PopFont();
+    }
     if (ImGui::IsItemClicked()) ImGui::OpenPopup("om_settings_overlay");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Settings");
 
