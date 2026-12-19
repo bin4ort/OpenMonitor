@@ -17,8 +17,13 @@
 //    renders those as "-" (SPEC §4.4/§7: missing data degrades, never crashes).
 //  - History views are contiguous oldest->newest buffers (SPEC §5: 300-sample
 //    ring buffers; a core adapter must linearize wrapped rings here).
+//  - The NET contract below (NetIfaceView / NetSample / GetNet / NetRx-
+//    History / NetTxHistory) and the threads/uid fields of ProcessSample are
+//    FROZEN: sibling UI workstreams code against exactly these shapes.
+//    Extend additively only — never alter signatures or field names.
 #pragma once
 
+#include <cstdint>
 #include <span>
 #include <string_view>
 
@@ -50,6 +55,29 @@ struct ProcessSample {
     std::string_view state;      // single letter: R/S/D/Z/...
     float cpu_percent = 0.0f;
     float rss_mib = 0.0f;
+    std::uint64_t threads = 0;   // 0 = unknown (additive; kept source-compatible)
+    int uid = -1;                // <0 = unavailable (additive)
+};
+
+// ---------------------------------------------------------------------------
+// FROZEN NET contract (data-core workstream, 2026-12-19). The sibling UI
+// child codes its NET tab against exactly these shapes; additive extension
+// only.
+// ---------------------------------------------------------------------------
+struct NetIfaceView {
+    std::string_view name;
+    float rx_bps = -1.0f;             // <0 = unavailable
+    float tx_bps = -1.0f;             // <0 = unavailable
+    std::uint64_t rx_bytes_total = 0;
+    std::uint64_t tx_bytes_total = 0;
+    std::uint64_t rx_errors = 0;      // cumulative since boot
+    std::uint64_t rx_drops = 0;
+    std::uint64_t tx_errors = 0;
+    std::uint64_t tx_drops = 0;
+};
+struct NetSample {
+    std::span<const NetIfaceView> interfaces;  // stable order; lo excluded by default
+    int tcp_established = -1;                  // <0 = unavailable
 };
 
 class IDataSource {
@@ -66,11 +94,16 @@ public:
     virtual MemSample GetMem() = 0;
     virtual std::span<const ProcessSample> TopProcesses() = 0;
 
+    // NET tab (frozen contract — see comment above).
+    virtual NetSample GetNet() = 0;
+
     // History views (contiguous, oldest->newest).
     virtual std::span<const float> CpuTotalHistory() = 0;
     virtual std::span<const float> CpuCoreHistory(int core) = 0;
     virtual std::span<const float> MemUsedHistory() = 0;
     virtual std::span<const float> MemSwapHistory() = 0;
+    virtual std::span<const float> NetRxHistory() = 0;  // aggregate rx B/s
+    virtual std::span<const float> NetTxHistory() = 0;  // aggregate tx B/s
 };
 
 } // namespace om::ui

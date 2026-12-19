@@ -137,6 +137,12 @@ std::span<const ProcessSample> PlaceholderDataSource::TopProcesses() {
     return std::span<const ProcessSample>(processes_);
 }
 
+NetSample PlaceholderDataSource::GetNet() {
+    // Minimal placeholder: no synthetic net series — empty interfaces and an
+    // unavailable TCP count exercise the NET tab's degradation paths.
+    return NetSample{};
+}
+
 std::span<const float> PlaceholderDataSource::CpuTotalHistory() {
     return std::span<const float>(total_hist_);
 }
@@ -153,5 +159,9 @@ std::span<const float> PlaceholderDataSource::MemUsedHistory() {
 std::span<const float> PlaceholderDataSource::MemSwapHistory() {
     return std::span<const float>(mem_swap_hist_);
 }
+
+std::span<const float> PlaceholderDataSource::NetRxHistory() { return {}; }
+
+std::span<const float> PlaceholderDataSource::NetTxHistory() { return {}; }
 
 } // namespace om::ui

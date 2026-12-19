@@ -23,10 +23,15 @@ public:
     CpuSample GetCpu() override;
     MemSample GetMem() override;
     std::span<const ProcessSample> TopProcesses() override;
+    // NET contract: the placeholder has no net story — empty interfaces,
+    // unavailable TCP count, empty histories (degradation paths exercised).
+    NetSample GetNet() override;
     std::span<const float> CpuTotalHistory() override;
     std::span<const float> CpuCoreHistory(int core) override;
     std::span<const float> MemUsedHistory() override;
     std::span<const float> MemSwapHistory() override;
+    std::span<const float> NetRxHistory() override;
+    std::span<const float> NetTxHistory() override;
 
 private:
     // SPEC §5: 300-sample history (5 min at the default 1 s tick).
