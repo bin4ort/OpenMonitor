@@ -1,0 +1,22 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  host-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build + test (host)
+        run: |
+          cmake -B build/host -G Ninja -DOM_BUILD_TESTS=ON
+          cmake --build build/host
+          ctest --test-dir build/host --output-on-failure
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # TODO(toolchain): download pinned NDK (>= r28) from dl.google.com with
+      # caching; build via scripts/build_android.sh; package via
+      # scripts/package_apk.sh; assert zero uses-permission in badging,
+      # no classes*.dex in APK, 16 KB LOAD alignment in every .so.
+      - name: Placeholder (toolchain workstream implements)
+        run: 'echo "android-build: pending toolchain workstream"'

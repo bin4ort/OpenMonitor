@@ -1,0 +1,8 @@
+build*/
+*.o
+*.a
+*.so
+*.apk
+*.dex
+compile_commands.json
+.cache/

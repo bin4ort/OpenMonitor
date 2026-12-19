@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.22)
+project(OpenMonitor VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(OM_BUILD_TESTS "Build host unit tests" OFF)
+option(OM_BUILD_UI "Build the UI layer" OFF)
+option(OM_BUILD_APP "Build the Android app library (NDK toolchain required)" OFF)
+
+if(OM_BUILD_APP)
+  set(OM_BUILD_UI ON)
+endif()
+
+add_subdirectory(core)
+if(OM_BUILD_UI)
+  add_subdirectory(ui)
+endif()
+if(OM_BUILD_APP)
+  add_subdirectory(app)
+endif()
+if(OM_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
