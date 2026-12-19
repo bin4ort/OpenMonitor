@@ -151,3 +151,23 @@ per-cpu cpufreq symlink check (cpu0):
 probe complete.
 ```
 
+## API 37.2 emulator — app-uid context check (run-as) — 2026-12-19
+
+Follow-up to the probe above, which ran as the privileged adb shell
+(AID_READPROC gid 3009) and therefore OVERSTATES what an unprivileged app
+can read. App-uid context (via `run-as`, debug build):
+
+- `/proc/net/dev` and `/proc/net/tcp`: **Permission denied** — SELinux labels
+  `proc_net` / `proc_net_tcp_udp` block app domains (DAC mode 0444 is
+  irrelevant); `/sys/class/net/*/statistics` likewise denied. The shell CAN
+  read them. => The NET collectors' /proc sources are unavailable to the app
+  on API 37; aggregate rates need another source (candidate: TrafficStats via
+  the documented JNI escape hatch — decision pending). Per-interface rows and
+  the established-TCP count degrade to "-" per SPEC §7 until then.
+- `/proc/<pid>/stat` of same-uid processes IS readable => the PROC tab works,
+  showing exactly the honest hidepid scope (own UID only).
+- Caveat: the run-as context KEEPS gid 3009 (sees all pids) — do not use
+  run-as to judge the app's own pid view; only for node-readability checks.
+- Physical-device probes (GrapheneOS Pixel, Samsung XCover) still pending per
+  milestone plan; SELinux policy may differ per OEM kernel.
+

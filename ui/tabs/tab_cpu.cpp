@@ -80,7 +80,7 @@ void DrawDetailsBody(const CpuSample& cpu, const ThemeColors& colors, int per_ro
     char temp_buf[24];
     std::snprintf(temp_buf, sizeof(temp_buf), cpu.max_temp_c >= 0.0f ? "%.1f \xc2\xb0" "C" : "-",
                   cpu.max_temp_c); // °C (0xB0 is in the default glyph ranges)
-    DetailRow("governor", cpu.governor, colors);
+    DetailRow("governor", cpu.governor.empty() ? "-" : cpu.governor, colors);
     DetailRow("max freq", freq_buf, colors);
     DetailRow("temp", temp_buf, colors);
 }

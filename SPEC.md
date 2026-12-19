@@ -201,13 +201,18 @@ OpenMonitor/
 - **Layout:** top tab bar `CPU | MEM | NET | PROC | gear-icon`, content area
   below. Portrait and landscape both supported (landscape widens graph + list
   side by side). `resizeableActivity=true`; edge-to-edge handled or explicitly
-  opted out at M5 (decide during polish, record here).
+  opted out at M5 (decide during polish, record here). Interim (2026-12-19):
+  a density-scaled 48 dp bottom inset is applied as extra bottom
+  WindowPadding, because NDK r30 exposes no WindowInsets C API to pure-native
+  apps; replace with real insets when the edge-to-edge workstream lands.
 - **Icons (user rule, permanent):** never use emojis or special Unicode
   symbols as icons. All icons are custom SVG sources committed under
-  `assets/icons/`, rendered through the project's icon pipeline (density-
-  scaled textures via `ImDrawList::AddImage`, or a baked icon font — the
-  UI workstream documents the chosen pipeline here once fixed). Plain text
-  labels and punctuation (·, °, %) are not icons and are unaffected.
+  `assets/icons/`, rendered through the project's icon pipeline. Pipeline
+  (fixed 2026-12-19): SVG source in `assets/icons/` -> `scripts/
+  make_icon_font.py` (fontTools) bakes an icon-font TTF -> embedded header
+  (`ui/icons/icon_font_data.h`) -> ImGui icon font; add SVGs and re-run the
+  script to extend. Plain text labels and punctuation (·, °, %) are not icons
+  and are unaffected.
 - **Each tab:** headline numbers (big, monospace) on top, ImPlot history graph
   in the middle, detail rows/list at the bottom.
 - **Theme:** dark, high-contrast, per-metric accent colors; btop-like density.
