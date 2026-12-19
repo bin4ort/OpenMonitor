@@ -1,0 +1,30 @@
+OpenMonitor — vendored third-party dependencies
+===============================================
+
+Policy (SPEC.md §8): only MIT / BSD / Apache-2.0 / public-domain licenses may
+be vendored (all GPL-3.0-only compatible in the one-way direction). Every
+entry below is a verbatim snapshot of an upstream release tag with no local
+patches; the license text ships inside the vendored tree.
+
+Dear ImGui
+  tag:       v1.93.1
+  commit:    1ddd7ee13d12cf2663ca175141e38398fab39711
+  upstream:  https://github.com/ocornut/imgui
+  license:   MIT — third_party/imgui/LICENSE.txt
+  vendored:  git clone --depth 1 --branch v1.93.1 (nested .git removed)
+  built:     C++20, via ui/CMakeLists.txt (target om_imgui)
+
+ImPlot
+  tag:       v1.1
+  commit:    819f200639455a58b6b3d4156b70e4271aeb2d00
+  upstream:  https://github.com/epezent/implot
+  license:   MIT — third_party/implot/LICENSE
+  vendored:  git clone --depth 1 --branch v1.1 (nested .git removed)
+  built:     C++20 against Dear ImGui v1.93.1, via ui/CMakeLists.txt
+             (target om_implot)
+
+android_native_app_glue
+  Not vendored: compiled at build time from the NDK tree
+  (${CMAKE_ANDROID_NDK}/sources/android/native_app_glue/), the same approach
+  as Dear ImGui's examples/example_android_opengl3. License: Apache-2.0
+  (AOSP). See app/CMakeLists.txt.
