@@ -28,12 +28,30 @@ CI job downloads exactly these versions; bump them together with
 - **zipalign**: SPEC.md Appendix B writes `zipalign -p 16`; build-tools'
   zipalign fixes `-p` at 4 KB and offers `-P <4|16|64>` (mutually exclusive
   with `-p`) for the `.so` page size. The packaging script uses
-  `zipalign -f -P 16 4` to get true 16 KB alignment of uncompressed
-  `lib/<abi>/*.so` entries.
+  `zipalign -f -P 16 16`: `-P 16` for true 16 KB alignment of uncompressed
+  `lib/<abi>/*.so` entries, base alignment 16 so stored `resources.arsc`
+  and `classes.dex` are 16-byte aligned too (the final signed APK must pass
+  `zipalign -c 16` — SPEC.md section 4.3 platform note).
+- **apksigner alignment flag**: apksigner 0.9 (build-tools 37.0.0) defaults
+  to `--alignment-preserved false`, which repacks uncompressed entries to
+  4-byte alignment and breaks the zipalign above. `scripts/package_apk.sh`
+  therefore signs with `--alignment-preserved true` and re-asserts
+  `zipalign -c 16` + `zipalign -c -P 16 16` on the FINAL signed APK.
+- **classes.dex stub**: Android 17 (API 37) PackageManager rejects APKs with
+  no code path (SPEC.md section 4.3 platform note), so every APK carries a
+  generated ~600 B `classes.dex` — one empty marker class, built with
+  `javac` (JDK 17; Temurin in CI) + build-tools' `d8 --release --min-api 26`.
+  The dex is a build artifact that never executes; all application logic
+  remains 100% C++.
+- **SDK platform**: there is no `platforms;android-37` package in the
+  repository feed — the newest is **android-37.2** (r02), which matches
+  targetSdk 37 and is what `aapt2 link` uses (both locally and in CI).
 - **Debug keystore**: `scripts/package_apk.sh` creates
   `$HOME/.android/debug-om.keystore` (alias `androiddebugkey`) with
   `keytool -genkeypair` on first run — deliberately outside the repo.
   Override via `OM_KEYSTORE` / `OM_KEYSTORE_PASS` / `OM_KEYSTORE_ALIAS`.
+  An explicitly set `OM_KEYSTORE` is never auto-created (release keys must
+  be stable; see docs/RELEASING.md).
 - User-level install layout on the build host (no root, no pacman): SDK root
   `$HOME/Android` with `cmdline-tools/latest`, `ndk/30.0.16248370`,
   `build-tools/37.0.0`, `platforms/android-37.2`, `platform-tools`.
