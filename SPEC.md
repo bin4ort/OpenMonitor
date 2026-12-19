@@ -120,6 +120,17 @@ Gradle project used *only* as a CMake wrapper is permitted — but it must remai
 free of app-level Java/Kotlin code, and the decision must be recorded in this
 spec. Default: script pipeline.
 
+**Platform note (verified 2026-12-19 on an API 37.2 emulator):** Android 17's
+PackageManager rejects APKs with no code path —
+`INSTALL_FAILED_INVALID_APK: ... code is missing` — even when valid native
+libraries are present. The pipeline therefore generates a minimal
+`classes.dex` stub (one empty marker class via javac+d8, a few hundred bytes;
+a build artifact that never executes — all application logic remains 100%
+C++). Verified: the identical APK without the stub fails to install; with it,
+it installs and launches. CI asserts the stub's presence and
+`zipalign -c 16` on the final signed APK (signing tools can shift the stored
+`resources.arsc`; alignment must hold after signing).
+
 ### 4.4 Data: `core/` — portable POSIX collectors
 
 All statistics come from `/proc` and `/sys` (see §7). The core library:
