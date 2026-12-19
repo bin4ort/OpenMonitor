@@ -1,0 +1,24 @@
+Name:	system_server
+Umask:	0077
+State:	S (sleeping)
+Tgid:	1000
+Ngid:	0
+Pid:	1000
+PPid:	1
+Uid:	10001	10001	10001	10001
+Gid:	10001	10001	10001	10001
+FDSize:	64
+Groups:	3001 9997 20001
+VmPeak:	 7967372 kB
+VmSize:	 7967370 kB
+VmRSS:	 123456 kB
+RssAnon:	  98304 kB
+RssFile:	  20480 kB
+RssShmem:	   4672 kB
+VmData:	 4096000 kB
+VmStk:	   132 kB
+VmExe:	      4 kB
+VmLib:	  24576 kB
+VmPTE:	     640 kB
+VmSwap:	       0 kB
+Threads:	12

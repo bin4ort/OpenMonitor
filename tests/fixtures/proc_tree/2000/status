@@ -1,0 +1,17 @@
+Name:	my app (dev)
+Umask:	0077
+State:	R (running)
+Tgid:	2000
+Ngid:	0
+Pid:	2000
+PPid:	1
+Uid:	20002	20002	20002	20002
+Gid:	20002	20002	20002	20002
+FDSize:	32
+VmPeak:	  512000 kB
+VmSize:	  512000 kB
+VmRSS:	   51200 kB
+RssAnon:	  40960 kB
+RssFile:	   8192 kB
+RssShmem:	   2048 kB
+Threads:	4
