@@ -1,5 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-FileCopyrightText: 2026 OpenMonitor contributors
 name: CI
 on: [push, pull_request]
+
+env:
+  # Pinned toolchain — see docs/VERSIONS.md. Bump all three together, there.
+  NDK_VERSION: "30.0.16248370" # r30 (16 KB-page-aligned by default, r28+)
+  NDK_URL: "https://dl.google.com/android/repository/android-ndk-r30-linux.zip"
+  BUILD_TOOLS_VERSION: "37.0.0"
+  BUILD_TOOLS_URL: "https://dl.google.com/android/repository/build-tools_r37_linux.zip"
+  # android.jar for `aapt2 link` — NDK r30 no longer ships one in its sysroot.
+  PLATFORM_URL: "https://dl.google.com/android/repository/platform-37.2_r02.zip"
+
 jobs:
   host-test:
     runs-on: ubuntu-latest
@@ -10,13 +22,89 @@ jobs:
           cmake -B build/host -G Ninja -DOM_BUILD_TESTS=ON
           cmake --build build/host
           ctest --test-dir build/host --output-on-failure
+
   android-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # TODO(toolchain): download pinned NDK (>= r28) from dl.google.com with
-      # caching; build via scripts/build_android.sh; package via
-      # scripts/package_apk.sh; assert zero uses-permission in badging,
-      # no classes*.dex in APK, 16 KB LOAD alignment in every .so.
-      - name: Placeholder (toolchain workstream implements)
-        run: 'echo "android-build: pending toolchain workstream"'
+
+      - name: Cache pinned Android SDK components
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/om-android/ndk
+            ~/.cache/om-android/build-tools
+            ~/.cache/om-android/platform
+          key: om-android-${{ runner.os }}-ndk${{ env.NDK_VERSION }}-bt${{ env.BUILD_TOOLS_VERSION }}-plat37.2
+
+      - name: Download pinned NDK + build-tools + platform (cached)
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          mkdir -p ~/.cache/om-android
+          cd ~/.cache/om-android
+          curl -fsSL -o ndk.zip "$NDK_URL"
+          unzip -q ndk.zip
+          mv android-ndk-r30 ndk        # NDK zip top-level dir
+          rm ndk.zip
+          curl -fsSL -o bt.zip "$BUILD_TOOLS_URL"
+          unzip -q bt.zip
+          mv android-37.0 build-tools   # build-tools zip top-level dir
+          rm bt.zip
+          curl -fsSL -o plat.zip "$PLATFORM_URL"
+          unzip -q plat.zip
+          mv android-37.2 platform      # platform zip top-level dir
+          rm plat.zip
+
+      - name: Build native libs (arm64-v8a + x86_64)
+        run: |
+          export NDK="$HOME/.cache/om-android/ndk"
+          scripts/build_android.sh arm64-v8a x86_64
+
+      - name: Package debug APKs (aapt2 pipeline, SPEC.md Appendix B)
+        run: |
+          export NDK="$HOME/.cache/om-android/ndk"
+          export BUILD_TOOLS="$HOME/.cache/om-android/build-tools"
+          export ANDROID_JAR="$HOME/.cache/om-android/platform/android.jar"
+          scripts/package_apk.sh arm64-v8a x86_64
+
+      - name: Verify APKs (badging, zero permissions, no dex, 16 KB alignment)
+        run: |
+          set -eu
+          BT="$HOME/.cache/om-android/build-tools"
+          OBJDUMP="$HOME/.cache/om-android/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+          for ABI in arm64-v8a x86_64; do
+            APK="build/apk/openmonitor-debug-${ABI}.apk"
+            test -f "$APK"
+            # Pure-native APK: no Java bytecode, therefore no dex at all.
+            if unzip -l "$APK" | grep -q 'classes.*\.dex'; then
+              echo "::error::unexpected classes*.dex in $APK"
+              exit 1
+            fi
+            BADGING="$("$BT/aapt" dump badging "$APK")"
+            echo "$BADGING" | grep -q "package: name='org.openmonitor'"
+            echo "$BADGING" | grep -q "sdkVersion:'26'"
+            echo "$BADGING" | grep -q "targetSdkVersion:'37'"
+            # Zero runtime permissions is a hard project invariant (SPEC.md §1/§8).
+            if echo "$BADGING" | grep -q 'uses-permission'; then
+              echo "::error::unexpected uses-permission in $APK"
+              exit 1
+            fi
+            # 16 KB LOAD alignment of the shipped ELF (SPEC.md §3/§9).
+            TMP="$(mktemp)"
+            unzip -p "$APK" "lib/${ABI}/libopenmonitor.so" > "$TMP"
+            if ! "$OBJDUMP" -p "$TMP" |
+              awk '/LOAD/ { n++; if ($NF != "2**14") bad=1 } END { exit (n && !bad) ? 0 : 1 }'; then
+              echo "::error::libopenmonitor.so in $APK is not 16 KB (2**14) aligned"
+              exit 1
+            fi
+            rm -f "$TMP"
+            echo "OK: $APK"
+          done
+
+      - name: Upload debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: openmonitor-debug-apks
+          path: build/apk/openmonitor-debug-*.apk
