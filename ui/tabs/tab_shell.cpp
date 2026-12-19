@@ -3,9 +3,10 @@
 #include "ui/tabs/tab_shell.h"
 
 #include "ui/icons/icon_font_data.h"
-#include "ui/tabs/tab_coming_soon.h"
 #include "ui/tabs/tab_cpu.h"
 #include "ui/tabs/tab_mem.h"
+#include "ui/tabs/tab_net.h"
+#include "ui/tabs/tab_proc.h"
 #include "ui/ui.h"
 
 namespace om::ui {
@@ -115,24 +116,12 @@ void DrawTabContent(TabShellState& state, UiContext& ctx) {
         case Tab::Mem:
             DrawMemTab(*ctx.data, ctx.colors);
             break;
-        case Tab::Net: {
-            static const std::string_view kPlanned[] = {
-                "per-interface RX/TX rates and totals",
-                "packet errors and drops",
-                "loopback visibility toggle (settings)",
-            };
-            DrawComingSoonPanel("NET", ctx.colors.net, kPlanned);
+        case Tab::Net:
+            DrawNetTab(*ctx.data, ctx.colors);
             break;
-        }
-        case Tab::Proc: {
-            static const std::string_view kPlanned[] = {
-                "live process list (sortable by CPU% / RSS)",
-                "per-process state, threads, UID",
-                "honest visibility scope: only processes this app may inspect (SPEC §7.4)",
-            };
-            DrawComingSoonPanel("PROC", ctx.colors.proc, kPlanned);
+        case Tab::Proc:
+            DrawProcTab(*ctx.data, ctx.colors);
             break;
-        }
         case Tab::COUNT:
             break;
     }

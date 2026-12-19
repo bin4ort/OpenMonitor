@@ -7,3 +7,4 @@ build*/
 *.dex
 compile_commands.json
 .cache/
+qa-out/
