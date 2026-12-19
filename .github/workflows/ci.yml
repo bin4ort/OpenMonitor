@@ -28,6 +28,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # javac (classes.dex stub, SPEC.md §4.3 platform note) + apksigner/d8
+      # need a JDK; pin it for determinism instead of trusting the runner image.
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Cache pinned Android SDK components
         id: sdk-cache
         uses: actions/cache@v4
@@ -57,29 +65,31 @@ jobs:
           mv android-37.2 platform      # platform zip top-level dir
           rm plat.zip
 
-      - name: Build native libs (arm64-v8a + x86_64)
+      - name: Build native libs (all release ABIs)
         run: |
           export NDK="$HOME/.cache/om-android/ndk"
-          scripts/build_android.sh arm64-v8a x86_64
+          scripts/build_android.sh arm64-v8a armeabi-v7a x86_64
 
-      - name: Package debug APKs (aapt2 pipeline, SPEC.md Appendix B)
+      - name: Package APKs (aapt2 pipeline, SPEC.md Appendix B)
         run: |
           export NDK="$HOME/.cache/om-android/ndk"
           export BUILD_TOOLS="$HOME/.cache/om-android/build-tools"
           export ANDROID_JAR="$HOME/.cache/om-android/platform/android.jar"
-          scripts/package_apk.sh arm64-v8a x86_64
+          scripts/package_apk.sh arm64-v8a armeabi-v7a x86_64
+          scripts/package_apk.sh --universal
 
-      - name: Verify APKs (badging, zero permissions, no dex, 16 KB alignment)
+      - name: Verify APKs (dex stub, badging, zero permissions, 16 KB alignment)
         run: |
           set -eu
           BT="$HOME/.cache/om-android/build-tools"
           OBJDUMP="$HOME/.cache/om-android/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
-          for ABI in arm64-v8a x86_64; do
-            APK="build/apk/openmonitor-debug-${ABI}.apk"
+          check_apk() { # $1 = apk path; $2.. = ABIs it must contain
+            local APK="$1"; shift
             test -f "$APK"
-            # Pure-native APK: no Java bytecode, therefore no dex at all.
-            if unzip -l "$APK" | grep -q 'classes.*\.dex'; then
-              echo "::error::unexpected classes*.dex in $APK"
+            # Android 17 PackageManager requires a code path (SPEC.md §4.3
+            # platform note): the generated classes.dex stub MUST be present.
+            if ! unzip -l "$APK" | grep -q 'classes\.dex'; then
+              echo "::error::classes.dex stub missing in $APK"
               exit 1
             fi
             BADGING="$("$BT/aapt" dump badging "$APK")"
@@ -91,20 +101,36 @@ jobs:
               echo "::error::unexpected uses-permission in $APK"
               exit 1
             fi
-            # 16 KB LOAD alignment of the shipped ELF (SPEC.md §3/§9).
-            TMP="$(mktemp)"
-            unzip -p "$APK" "lib/${ABI}/libopenmonitor.so" > "$TMP"
-            if ! "$OBJDUMP" -p "$TMP" |
-              awk '/LOAD/ { n++; if ($NF != "2**14") bad=1 } END { exit (n && !bad) ? 0 : 1 }'; then
-              echo "::error::libopenmonitor.so in $APK is not 16 KB (2**14) aligned"
-              exit 1
-            fi
-            rm -f "$TMP"
+            # The FINAL signed APK must pass zipalign -c 16 and keep 16 KB
+            # .so page alignment (signing tools can shift stored entries;
+            # package_apk.sh signs with --alignment-preserved true and
+            # re-asserts here — SPEC.md §4.3 platform note).
+            "$BT/zipalign" -c 16 "$APK" >/dev/null || { echo "::error::zipalign -c 16 FAILED on $APK"; exit 1; }
+            "$BT/zipalign" -c -P 16 16 "$APK" >/dev/null || { echo "::error::16 KB .so page alignment FAILED on $APK"; exit 1; }
+            "$BT/apksigner" verify "$APK"
+            # 16 KB LOAD alignment of every shipped ELF (SPEC.md §3/§9).
+            local ABI TMP
+            for ABI in "$@"; do
+              TMP="$(mktemp)"
+              unzip -p "$APK" "lib/${ABI}/libopenmonitor.so" > "$TMP"
+              if ! "$OBJDUMP" -p "$TMP" |
+                awk '/LOAD/ { n++; if ($NF != "2**14") bad=1 } END { exit (n && !bad) ? 0 : 1 }'; then
+                echo "::error::libopenmonitor.so (${ABI}) in $APK is not 16 KB (2**14) aligned"
+                exit 1
+              fi
+              rm -f "$TMP"
+            done
             echo "OK: $APK"
+          }
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            check_apk "build/apk/openmonitor-debug-${ABI}.apk" "$ABI"
           done
+          check_apk build/apk/OpenMonitor-v*-universal.apk arm64-v8a armeabi-v7a x86_64
 
-      - name: Upload debug APKs
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: openmonitor-debug-apks
-          path: build/apk/openmonitor-debug-*.apk
+          name: openmonitor-apks
+          path: |
+            build/apk/openmonitor-debug-*.apk
+            build/apk/OpenMonitor-v*-universal.apk
