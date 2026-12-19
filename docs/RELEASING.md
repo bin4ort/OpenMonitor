@@ -64,8 +64,8 @@ offline backup; it is never stored in the repository.
 Obtainium tracks GitHub releases natively:
 
 1. Install Obtainium (F-Droid or GitHub: `ImranR98/Obtainium`).
-2. Add app → paste the repository URL
-   (`https://github.com/bin4ort/OpenMonitor`) → Obtainium lists the latest
+2. Add app → paste this project's GitHub repository URL
+   → Obtainium lists the latest
    release's universal APK (`OpenMonitor-v<version>-universal.apk`) and
    auto-detects the package id `org.openmonitor`.
 3. Install. Future releases with a higher `versionCode` update silently in
