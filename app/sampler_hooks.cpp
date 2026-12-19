@@ -4,6 +4,8 @@
 
 #include <android/log.h>
 
+#include "app/core_data_source.h"
+
 namespace om::app {
 
 namespace {
@@ -11,13 +13,30 @@ constexpr const char* kLogTag = "OpenMonitor";
 } // namespace
 
 void SamplerPause() {
-    // Stub: the core sampler thread is not wired yet (see header).
-    __android_log_print(ANDROID_LOG_DEBUG, kLogTag, "sampler pause (stub)");
+    // Runs on the NativeActivity worker thread (android_main), not the
+    // render thread. Idle the sampler thread: at most one in-flight cycle
+    // completes (drain), then it sleeps on a condition variable — nothing
+    // sampled, no busy-wait (SPEC §9 battery).
+    if (CoreDataSource* ds = GetActiveCoreDataSource()) {
+        ds->Pause();
+        __android_log_print(ANDROID_LOG_DEBUG, kLogTag, "sampler paused");
+    } else {
+        __android_log_print(ANDROID_LOG_DEBUG, kLogTag,
+                            "sampler pause: no active data source");
+    }
 }
 
 void SamplerResume() {
-    // Stub: the core sampler thread is not wired yet (see header).
-    __android_log_print(ANDROID_LOG_DEBUG, kLogTag, "sampler resume (stub)");
+    // Restart sampling. Resume() drops all delta baselines first, so rates
+    // report "unavailable" until the next full interval — the same
+    // first-tick semantics the delta engines implement.
+    if (CoreDataSource* ds = GetActiveCoreDataSource()) {
+        ds->Resume();
+        __android_log_print(ANDROID_LOG_DEBUG, kLogTag, "sampler resumed");
+    } else {
+        __android_log_print(ANDROID_LOG_DEBUG, kLogTag,
+                            "sampler resume: no active data source");
+    }
 }
 
 } // namespace om::app

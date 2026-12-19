@@ -6,6 +6,7 @@
 
 #include "implot.h"
 
+#include "app/core_data_source.h"
 #include "ui/icons/icon_font_data.h"
 #include "ui/placeholder_data.h"
 
@@ -41,11 +42,14 @@ void OmUiInit(UiContext& ctx, float ui_scale) {
     ImPlot::CreateContext();
     ApplyImPlotTheme(ImPlot::GetStyle(), ctx.colors);
 
-    // PLACEHOLDER data source. INTEGRATION POINT: replace with a core-backed
-    // IDataSource (om::Sampler + linearized ring history) when the core
-    // workstream's API stabilizes; set ctx.simulated = false then.
-    ctx.data = std::make_unique<PlaceholderDataSource>();
-    ctx.simulated = true;
+    // Real data source: core-backed sampling (om::Sampler + net/proc
+    // collectors) on a dedicated thread; see app/core_data_source.h. The
+    // sampler thread starts on the first OmUiFrame Update(); settings
+    // changes (refresh interval, loopback visibility) are applied by the
+    // app shell via the CoreDataSource setters.
+    ctx.data = std::make_unique<om::app::CoreDataSource>(
+        om::ProcfsRoot{}, ctx.settings.refresh_interval_ms);
+    ctx.simulated = false;
 }
 
 void OmUiFrame(UiContext& ctx, float dt) {
