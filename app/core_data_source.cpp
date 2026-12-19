@@ -136,8 +136,9 @@ void CoreDataSource::Update(float dt_seconds) {
   // into this one publication until the next Update().
   (void)dt_seconds;
   EnsureStarted();
+  std::lock_guard<std::mutex> lk(pub_mutex_);
   t_frame_latch.gen = instance_gen_;
-  t_frame_latch.pub = published_.load(std::memory_order_acquire);
+  t_frame_latch.pub = published_;
 }
 
 om::ui::CpuSample CoreDataSource::GetCpu() {
@@ -332,16 +333,21 @@ void CoreDataSource::ResetSamplingState() {
 }
 
 std::shared_ptr<const Published> CoreDataSource::CurrentView() const {
+  // Fast path: this thread already latched this instance's view (set by
+  // Update()/TickOnce() or an earlier getter). The latch is thread-local,
+  // so reading it needs no lock — getters stay lock-free in steady state.
   if (t_frame_latch.gen == instance_gen_) return t_frame_latch.pub;
   // Stale latch from another instance (or empty): (re)latch this
-  // instance's newest publication. A null pub pins nothing and retries on
-  // the next call.
+  // instance's newest publication under the handoff mutex. A null pub pins
+  // nothing and retries on the next call.
+  std::lock_guard<std::mutex> lk(pub_mutex_);
   t_frame_latch.gen = instance_gen_;
-  t_frame_latch.pub = published_.load(std::memory_order_acquire);
+  t_frame_latch.pub = published_;
   return t_frame_latch.pub;
 }
 
 void CoreDataSource::TickOnce(double elapsed_s) {
+  std::shared_ptr<const Published> out;
   {
     std::lock_guard<std::mutex> lk(core_mutex_);
     auto pub = std::make_shared<Published>();
@@ -357,12 +363,16 @@ void CoreDataSource::TickOnce(double elapsed_s) {
     MapProcs(*pub, elapsed_s);
     LinearizeHistories(*pub);
 
-    published_.store(std::move(pub), std::memory_order_release);
+    out = std::move(pub);
   }
-  // Advance this thread's view to the publication it just produced, so
-  // sequential tick-then-read driving (tests, headless) sees fresh data.
-  t_frame_latch.gen = instance_gen_;
-  t_frame_latch.pub = published_.load(std::memory_order_acquire);
+  {
+    std::lock_guard<std::mutex> lk(pub_mutex_);
+    published_ = std::move(out);
+    // Advance this thread's view to the publication it just produced, so
+    // sequential tick-then-read driving (tests, headless) sees fresh data.
+    t_frame_latch.gen = instance_gen_;
+    t_frame_latch.pub = published_;
+  }
 }
 
 // --- Mapping (all run under core_mutex_, from TickOnce) ----------------------

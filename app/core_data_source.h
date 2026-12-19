@@ -11,8 +11,12 @@
 //    processes. Sampling never runs inside the render loop.
 //  - Each cycle builds one immutable Published object (current values plus
 //    linearized 300-sample histories, contiguous oldest->newest) and hands
-//    it over via std::atomic<std::shared_ptr<const Published>>: readers
-//    never block and never observe torn state.
+//    it over via a mutex-protected std::shared_ptr<const Published>:
+//    readers never observe torn state. (The C++20 std::atomic<shared_ptr>
+//    specialization is NOT supported by the Android NDK's libc++ — verified
+//    on r30/clang 21 — so the handoff uses a tiny mutex instead; the
+//    critical section is a single pointer copy and getters are lock-free
+//    via the thread-local view latch — see the .cpp.)
 //  - The UI thread latches exactly one published view per frame in
 //    Update(); every getter in that frame returns views into the same
 //    immutable object. The latch is THREAD-LOCAL: each thread sees its
@@ -190,11 +194,16 @@ private:
     std::mutex core_mutex_;
 
     // Publication handoff: the sampler thread stores, reader threads load.
-    // The per-frame view latch itself is a thread_local in the .cpp: each
-    // thread pins the publication it latched in Update()/TickOnce(), so a
-    // getter's string_views/spans can never dangle — even while another
-    // thread publishes or latches something newer.
-    std::atomic<std::shared_ptr<const Published>> published_{nullptr};
+    // std::atomic<std::shared_ptr<T>> (C++20) is not available in the
+    // Android NDK's libc++ (verified on r30/clang 21: the primary template
+    // rejects non-trivially-copyable types), so the handoff is a mutex
+    // whose critical section is a single pointer copy. Readers never block
+    // on sampling work (that runs under core_mutex_, which the handoff does
+    // not touch), and getters are lock-free in steady state via the
+    // thread-local view latch: only Update() and the first getter per
+    // instance take pub_mutex_.
+    mutable std::mutex pub_mutex_;
+    std::shared_ptr<const Published> published_;
     std::atomic<std::uint64_t> publish_seq_{0};
     // Unique monotonic instance generation: identifies this instance in the
     // .cpp's thread-local view latch, so a stale latch left by a previous
