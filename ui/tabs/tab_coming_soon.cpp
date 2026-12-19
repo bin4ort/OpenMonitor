@@ -34,7 +34,7 @@ void DrawComingSoonPanel(const char* metric, ImVec4 accent,
     // What lands here (no data yet — SPEC §7.4: no fake data).
     for (const std::string_view line : planned) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        ImGui::BulletText("%.*s", static_cast<int>(line.size()), line.data());
+        ImGui::TextWrapped("- %.*s", static_cast<int>(line.size()), line.data()); // wraps at window width (BulletText clipped long lines)
         ImGui::PopStyleColor();
     }
     ImGui::Dummy(ImVec2(0.0f, 8.0f));

@@ -32,6 +32,7 @@ void DetailRow(std::string_view label, std::string_view value, const ThemeColors
     ImGui::TextUnformatted(padded.c_str(), padded.c_str() + padded.size());
     ImGui::PopStyleColor();
     ImGui::SameLine();
+    if (value.empty()) value = "-"; // SPEC §7: empty/unavailable -> "-" (also guards null data())
     ImGui::PushStyleColor(ImGuiCol_Text, colors.text);
     ImGui::TextUnformatted(value.data(), value.data() + value.size());
     ImGui::PopStyleColor();
