@@ -68,7 +68,14 @@ bool DrawSortableList(const char* id, std::span<const ListColumn> columns,
         for (int i = 0; i < cell_count; ++i) {
             if (ImGui::TableSetColumnIndex(i)) {
                 const std::string_view cell = row.cells[static_cast<size_t>(i)];
-                ImGui::TextUnformatted(cell.data(), cell.data() + cell.size());
+                // SPEC §7 convention: empty/unavailable cells render as "-".
+                // An empty string_view may carry a null data() pointer, and
+                // ImGui's text API must never receive null (SIGSEGV otherwise).
+                if (cell.empty()) {
+                    ImGui::TextUnformatted("-");
+                } else {
+                    ImGui::TextUnformatted(cell.data(), cell.data() + cell.size());
+                }
             }
         }
     }

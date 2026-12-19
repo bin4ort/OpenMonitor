@@ -45,8 +45,14 @@ void DrawTopConsumers(std::span<const ProcessSample> procs) {
 
     // Formatted cells need stable storage for the frame: build all strings
     // first (reserved so no reallocation invalidates the views), then rows.
+    // The cell arrays themselves must outlive the loop too: binding a span
+    // to a std::array TEMPORARY dangles the moment the full-expression ends
+    // (that was a live SIGSEGV on the MEM tab — row.cells pointed at freed
+    // stack memory by the time DrawSortableList rendered them).
     std::vector<std::string> strings;
     strings.reserve(procs.size() * 3 + 8);
+    std::vector<std::array<std::string_view, 5>> cell_store;
+    cell_store.reserve(procs.size());
     std::vector<std::array<float, 5>> keys_store;
     keys_store.reserve(procs.size());
     std::vector<widgets::ListRow> rows;
@@ -64,11 +70,14 @@ void DrawTopConsumers(std::span<const ProcessSample> procs) {
         strings.emplace_back(cpu_buf);
         const size_t rss_idx = strings.size();
         strings.emplace_back(rss_buf);
+        cell_store.push_back(std::array<std::string_view, 5>{
+            p.name, strings[pid_idx], p.state, strings[cpu_idx], strings[rss_idx]});
         keys_store.push_back({0.0f, static_cast<float>(p.pid), 0.0f, p.cpu_percent, p.rss_mib});
+    }
+    for (size_t i = 0; i < cell_store.size(); ++i) {
         rows.push_back(widgets::ListRow{
-            .cells = std::array<std::string_view, 5>{p.name, strings[pid_idx], p.state,
-                                                     strings[cpu_idx], strings[rss_idx]},
-            .sort_keys = std::span<const float>(keys_store.back())});
+            .cells = std::span<const std::string_view>(cell_store[i]),
+            .sort_keys = std::span<const float>(keys_store[i])});
     }
 
     static const widgets::ListColumn kColumns[] = {
