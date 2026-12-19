@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 OpenMonitor contributors
 #include "ui/tabs/tab_cpu.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -28,26 +29,43 @@ void DetailRow(std::string_view label, std::string_view value, const ThemeColors
 }
 
 // Per-core load bars in a grid (btop-like), colored by load threshold.
+// Row layout: "C0 [bar] 33%" — core index label, one bar, one percentage.
+// ProgressBar's built-in overlay is suppressed with an empty-string overlay:
+// passing nullptr makes ImGui append its own default "NN%" right after the
+// fill, which duplicated the value next to ours (the duplicated-labels fix).
 void DrawPerCoreBars(const CpuSample& cpu, const ThemeColors& colors, int per_row) {
     const int cores = static_cast<int>(cpu.per_core_percent.size());
     if (cores <= 0) return;
     const float avail_w = ImGui::GetContentRegionAvail().x;
     const float cell_w = (avail_w / static_cast<float>(per_row)) - ImGui::GetStyle().ItemSpacing.x;
+    // Fixed-width slots so the columns line up: widest core label + "100%".
+    char widest[8];
+    std::snprintf(widest, sizeof(widest), "C%d", cores - 1);
+    const float label_w = ImGui::CalcTextSize(widest).x;
+    const float pct_w = ImGui::CalcTextSize("100%").x;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float bar_w = std::max(24.0f, cell_w - label_w - pct_w - 2.0f * spacing);
     for (int c = 0; c < cores; ++c) {
         if (c > 0) {
             if (c % per_row == 0) ImGui::NewLine();
             else ImGui::SameLine();
         }
         ImGui::PushID(c);
-        ImGui::PushItemWidth(cell_w - 44.0f);
+        char label[8];
+        std::snprintf(label, sizeof(label), "C%d", c);
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.text_dim);
+        ImGui::TextUnformatted(label);
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::PushItemWidth(bar_w);
         const float pct = cpu.per_core_percent[static_cast<size_t>(c)];
         ImGui::PushStyleColor(ImGuiCol_PlotHistogram, AccentForLoad(pct, colors));
-        ImGui::ProgressBar(pct / 100.0f, ImVec2(0.0f, 0.0f), nullptr);
+        ImGui::ProgressBar(pct / 100.0f, ImVec2(0.0f, 0.0f), ""); // no built-in overlay text
         ImGui::PopStyleColor();
         ImGui::PopItemWidth();
         ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, colors.text_dim);
-        ImGui::Text("%3.0f", pct);
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.text);
+        ImGui::Text("%3.0f%%", pct);
         ImGui::PopStyleColor();
         ImGui::PopID();
     }
@@ -129,13 +147,18 @@ void DrawCpuTab(IDataSource& data, const ThemeColors& colors) {
         DrawDetailsBody(cpu, colors, 2);
         ImGui::EndChild();
     } else {
-        // Details height adapts to the core count (bar rows + 3 detail rows).
+        // Details height adapts to the core count: one bar row per `per_row`
+        // cores, plus the separator and the 3 detail rows (governor / max
+        // freq / temp). NewLine() after a populated line still consumes one
+        // text line, so count FOUR line-heights after the bars — counting
+        // three under-provisioned the child and clipped the temp row (the
+        // nav-bar inset then exposed the overflow as a scroll cutoff).
         const int cores = data.CoreCount();
         const int bar_rows = (cores + 4 - 1) / 4; // per_row = 4 in portrait
         const float bar_row_h = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
         const float line_h = ImGui::GetFontSize() + ImGui::GetStyle().ItemSpacing.y;
         const float details_h =
-            static_cast<float>(bar_rows) * bar_row_h + 3.0f * line_h + 24.0f;
+            static_cast<float>(bar_rows) * bar_row_h + 4.0f * line_h + 32.0f;
         ImGui::BeginChild("##cpu_graph",
                           ImVec2(rest.x, rest.y - details_h - ImGui::GetStyle().ItemSpacing.y));
         widgets::DrawHistoryGraph("##cpu_history", series, {.y_unit = "%"});

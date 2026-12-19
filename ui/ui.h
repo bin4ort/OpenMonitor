@@ -28,6 +28,8 @@ struct UiContext {
     std::unique_ptr<IDataSource> data; // placeholder now; core-backed later
     bool simulated = true;             // placeholder data -> "SIMULATED" badge (SPEC §7)
     float ui_scale = 1.0f;             // recorded at init (fonts/metrics baked then)
+    ImFont* icon_font = nullptr;       // embedded custom-SVG icon font (set in OmUiInit)
+    float bottom_inset_px = 0.0f;      // nav-bar inset; app shell sets from density
 };
 
 // Call once after ImGui::CreateContext() + backend init (needs a live ImGui

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SPDX-License-Identifier: GPL-3.0-only
+  SPDX-FileCopyrightText: 2026 OpenMonitor contributors
+
+  OpenMonitor settings gear - a 24x24 geometric cog, single color.
+  This SVG is the single source of truth for the embedded icon font;
+  regenerate the font + C++ header with:
+      python3 scripts/make_icon_font.py
+  Style contract (SPEC section 6 icon rule): geometric / line-based icons,
+  24x24 viewBox, drawn in currentColor. No emoji or Unicode symbol glyphs.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path fill="currentColor" fill-rule="evenodd" d="M 19.61 9.53 L 22.60 9.94 L 22.60 14.06 L 19.61 14.47 L 19.13 15.63 L 20.95 18.04 L 18.04 20.95 L 15.63 19.13 L 14.47 19.61 L 14.06 22.60 L 9.94 22.60 L 9.53 19.61 L 8.37 19.13 L 5.96 20.95 L 3.05 18.04 L 4.87 15.63 L 4.39 14.47 L 1.40 14.06 L 1.40 9.94 L 4.39 9.53 L 4.87 8.37 L 3.05 5.96 L 5.96 3.05 L 8.37 4.87 L 9.53 4.39 L 9.94 1.40 L 14.06 1.40 L 14.47 4.39 L 15.63 4.87 L 18.04 3.05 L 20.95 5.96 L 19.13 8.37 Z M 15.80 12.00 L 15.67 12.98 L 15.29 13.90 L 14.69 14.69 L 13.90 15.29 L 12.98 15.67 L 12.00 15.80 L 11.02 15.67 L 10.10 15.29 L 9.31 14.69 L 8.71 13.90 L 8.33 12.98 L 8.20 12.00 L 8.33 11.02 L 8.71 10.10 L 9.31 9.31 L 10.10 8.71 L 11.02 8.33 L 12.00 8.20 L 12.98 8.33 L 13.90 8.71 L 14.69 9.31 L 15.29 10.10 L 15.67 11.02 Z"/>
+</svg>
