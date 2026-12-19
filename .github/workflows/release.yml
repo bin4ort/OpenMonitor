@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-FileCopyrightText: 2026 OpenMonitor contributors
+#
+# Tag-triggered release: builds the ONE universal APK (arm64-v8a +
+# armeabi-v7a + x86_64, SPEC.md section 8), signs it with the release
+# keystore from CI secrets, verifies it with the same invariants as CI,
+# and attaches it + checksums to a GitHub Release.
+#
+# Obtainium contract: the single universal asset is the only APK asset, so
+# Obtainium needs no APK picker and updates silently in the background.
+#
+# Required repository secrets (see docs/RELEASING.md):
+#   RELEASE_KEYSTORE_BASE64   base64 of the release keystore (.keystore file)
+#   RELEASE_KEYSTORE_PASSWORD keystore + key password
+#   RELEASE_KEYSTORE_ALIAS    (optional) key alias; default: androiddebugkey
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  # Pinned toolchain — keep in sync with ci.yml and docs/VERSIONS.md.
+  NDK_VERSION: "30.0.16248370" # r30 (16 KB-page-aligned by default, r28+)
+  NDK_URL: "https://dl.google.com/android/repository/android-ndk-r30-linux.zip"
+  BUILD_TOOLS_VERSION: "37.0.0"
+  BUILD_TOOLS_URL: "https://dl.google.com/android/repository/build-tools_r37_linux.zip"
+  # android.jar for `aapt2 link` — NDK r30 no longer ships one in its sysroot.
+  PLATFORM_URL: "https://dl.google.com/android/repository/platform-37.2_r02.zip"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # javac (classes.dex stub, SPEC.md section 4.3 platform note) +
+      # apksigner/d8 need a JDK; pin it for determinism.
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache pinned Android SDK components
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/om-android/ndk
+            ~/.cache/om-android/build-tools
+            ~/.cache/om-android/platform
+          key: om-android-${{ runner.os }}-ndk${{ env.NDK_VERSION }}-bt${{ env.BUILD_TOOLS_VERSION }}-plat37.2
+
+      - name: Download pinned NDK + build-tools + platform (cached)
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          set -eu
+          mkdir -p ~/.cache/om-android
+          cd ~/.cache/om-android
+          curl -fsSL -o ndk.zip "$NDK_URL"
+          unzip -q ndk.zip
+          mv android-ndk-r30 ndk        # NDK zip top-level dir
+          rm ndk.zip
+          curl -fsSL -o bt.zip "$BUILD_TOOLS_URL"
+          unzip -q bt.zip
+          mv android-37.0 build-tools   # build-tools zip top-level dir
+          rm bt.zip
+          curl -fsSL -o plat.zip "$PLATFORM_URL"
+          unzip -q plat.zip
+          mv android-37.2 platform      # platform zip top-level dir
+          rm plat.zip
+
+      - name: Verify tag matches manifest versionName
+        run: |
+          set -eu
+          TAG="${GITHUB_REF_NAME#v}"
+          VN="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/AndroidManifest.xml | head -1)"
+          if [ "$TAG" != "$VN" ]; then
+            echo "::error::tag version '$TAG' != manifest versionName '$VN' (SPEC.md section 8: tag == versionName)"
+            exit 1
+          fi
+          echo "OK: tag v$TAG == versionName $VN"
+
+      - name: Build native libs (all release ABIs)
+        run: |
+          export NDK="$HOME/.cache/om-android/ndk"
+          scripts/build_android.sh arm64-v8a armeabi-v7a x86_64
+
+      - name: Decode release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set -eu
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::RELEASE_KEYSTORE_BASE64 secret is not set (see docs/RELEASING.md)"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+
+      - name: Build universal release APK (signed; single asset — SPEC.md section 8)
+        env:
+          OM_KEYSTORE: ${{ runner.temp }}/release.keystore
+          OM_KEYSTORE_PASS: ${{ secret…WORD }}
+          OM_KEYSTORE_ALIAS: ${{ secrets.RELEASE_KEYSTORE_ALIAS }}
+        run: |
+          set -eu
+          export NDK="$HOME/.cache/om-android/ndk"
+          export BUILD_TOOLS="$HOME/.cache/om-android/build-tools"
+          export ANDROID_JAR="$HOME/.cache/om-android/platform/android.jar"
+          scripts/package_apk.sh --universal
+          # An empty OM_KEYSTORE_ALIAS falls back to the androiddebugkey default.
+
+      - name: Verify universal APK (dex stub, badging, zero permissions, 16 KB alignment)
+        run: |
+          set -eu
+          BT="$HOME/.cache/om-android/build-tools"
+          OBJDUMP="$HOME/.cache/om-android/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+          APK="$(ls build/apk/OpenMonitor-v*-universal.apk)"
+          test -f "$APK"
+          # Android 17 PackageManager requires a code path (SPEC.md section 4.3).
+          unzip -l "$APK" | grep -q 'classes\.dex' || { echo "::error::classes.dex stub missing"; exit 1; }
+          BADGING="$("$BT/aapt" dump badging "$APK")"
+          echo "$BADGING" | grep -q "package: name='org.openmonitor'"
+          echo "$BADGING" | grep -q "sdkVersion:'26'"
+          echo "$BADGING" | grep -q "targetSdkVersion:'37'"
+          # Zero runtime permissions is a hard project invariant (SPEC.md section 1/§8).
+          if echo "$BADGING" | grep -q 'uses-permission'; then
+            echo "::error::unexpected uses-permission in release APK"
+            exit 1
+          fi
+          # Final SIGNED apk must pass zipalign -c 16 and keep 16 KB .so pages.
+          "$BT/zipalign" -c 16 "$APK" >/dev/null || { echo "::error::zipalign -c 16 FAILED"; exit 1; }
+          "$BT/zipalign" -c -P 16 16 "$APK" >/dev/null || { echo "::error::16 KB .so page alignment FAILED"; exit 1; }
+          "$BT/apksigner" verify "$APK"
+          # 16 KB LOAD alignment of every shipped ELF (SPEC.md section 3).
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            TMP="$(mktemp)"
+            unzip -p "$APK" "lib/${ABI}/libopenmonitor.so" > "$TMP"
+            if ! "$OBJDUMP" -p "$TMP" |
+              awk '/LOAD/ { n++; if ($NF != "2**14") bad=1 } END { exit (n && !bad) ? 0 : 1 }'; then
+              echo "::error::libopenmonitor.so (${ABI}) is not 16 KB (2**14) aligned"
+              exit 1
+            fi
+            rm -f "$TMP"
+          done
+          echo "OK: $APK"
+
+      - name: Checksums
+        run: |
+          set -eu
+          cd build/apk
+          sha256sum OpenMonitor-v*-universal.apk > checksums.txt
+          cat checksums.txt
+
+      - name: Create GitHub Release (single universal asset + checksums)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release create "$GITHUB_REF_NAME" \
+            build/apk/OpenMonitor-v*-universal.apk \
+            build/apk/checksums.txt \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
