@@ -1,0 +1,17 @@
+Name:	surfaceflinger
+Umask:	0077
+State:	S (sleeping)
+Tgid:	3000
+Ngid:	0
+Pid:	3000
+PPid:	1
+Uid:	1000	1000	1000	1000
+Gid:	1000	1000	1000	1000
+FDSize:	128
+VmPeak:	 9876543 kB
+VmSize:	 9876540 kB
+VmRSS:	   98765 kB
+RssAnon:	  65536 kB
+RssFile:	  28672 kB
+RssShmem:	   4557 kB
+Threads:	8
