@@ -62,7 +62,7 @@ feel rendered natively on Android. Touch-first, but also usable with mouse/track
 |---|---|
 | minSdk | 26 (Android 8.0) — covers the `hidepid` behavior baseline |
 | targetSdk | 37 (Android 17, stable since June 2026 — user's main device runs it; F-Droid has no target requirement) |
-| ABIs | `arm64-v8a` (devices), `x86_64` (emulator). `armeabi-v7a` optional, decide at M5 |
+| ABIs | `arm64-v8a` (devices), `x86_64` (emulator). `armeabi-v7a` optional — the universal release APK (§8) makes including it nearly free (size cost only) |
 | Toolchain | Android NDK, **pinned ≥ r28** (r28+ emits 16 KB-page-aligned binaries by default — required for Android 15+ 16 KB-page devices; verify with `llvm-objdump -p` in CI) |
 | C++ standard | C++20 |
 | Build system | CMake (host + Android via toolchain file) |
@@ -265,6 +265,31 @@ Consequences for the spec:
 - **F-Droid readiness (M6 stretch):** fastlane metadata (title/summary/
   description/screenshots), reproducible-build notes (pinned NDK, no
   timestamps), anti-features: none.
+- **Installation channels — Obtainium-first (user requirement, 2026-12-19):**
+  the app must be directly installable and updatable via Obtainium from the
+  project's GitHub releases:
+  - Every release ships **exactly one APK asset: a signed universal APK**
+    (all ABIs in one file — arm64-v8a, x86_64, + armeabi-v7a if included),
+    named `OpenMonitor-v<version>-universal.apk`. A single universal asset
+    means no APK-picker prompt in Obtainium, silent background updates work,
+    and no per-user regex/arch filter is needed. Per-ABI assets are optional
+    extras but must not be the primary asset.
+  - **Semver tags** `vX.Y.Z`; tag == manifest `versionName`; `versionCode`
+    strictly increasing per release (Obtainium update detection).
+  - **One stable signing key across all releases** — Android refuses updates
+    across differing signatures. Dedicated release key, user-managed, fed to
+    CI as secrets; the debug key is for internal adb builds only. Rotating
+    the key forces reinstall — treat it as permanent like the package id.
+  - **Tag-triggered CI release workflow:** on `v*` tag → build → package
+    universal APK → sign → `sha256sum` → `gh release create` with APK +
+    checksums. Every tag is automatically Obtainium-installable.
+  - While the repo is **private**, Obtainium clients need a GitHub PAT
+    configured (or use `adb install` for internal testing); once public, the
+    plain repo URL works.
+  - **F-Droid caveat (M6):** F-Droid/IzzyOnDroid builds are signed with
+    *their* key → they cannot update across sources over a GitHub-signed
+    install (Android signature clash). Users pick one channel; Obtainium can
+    track either (GitHub releases, or F-Droid/IzzyOnDroid once listed).
 
 ## 9. Risks & mitigations
 
@@ -339,7 +364,7 @@ M0 probe (`docs/DEVICES.md`).
 | **M2** | Memory tab | meminfo/swap/zram views + history graph; used-memory convention documented; top-consumers list (visible scope) |
 | **M3** | Network tab | per-interface rates/totals/errors graph; loopback toggle; established-count detail |
 | **M4** | Process tab | incremental scanner; sortable list; visibility info line; probe results recorded; no crash with 0 or 500 visible pids |
-| **M5** | Polish & release candidate | settings overlay; about screen; icon; perf pass (self-CPU < 0.5% of one core @1 s idle; 30-min soak clean on both devices); ASan build clean; edge-to-edge decision recorded |
+| **M5** | Polish & release candidate | settings overlay; about screen; icon; perf pass (self-CPU < 0.5% of one core @1 s idle; 30-min soak clean on both devices); ASan build clean; edge-to-edge decision recorded; **Obtainium gate:** tag-triggered release workflow produces the signed universal APK + GitHub release (APK + sha256), and an Obtainium install/update is verified on the emulator and the Pixel |
 | **M6** (stretch) | v0.1.0 + F-Droid | signed release APK; fastlane metadata; repo made public; F-Droid submission prepared |
 
 Definition of done for v1.0: M0–M5 complete, QA log green on all three targets,
@@ -394,16 +419,26 @@ license/permission invariants asserted by CI.
 ## Appendix B — Packaging pipeline sketch (for M0)
 
 ```bash
-# 1. native libs (per ABI)
-cmake --preset android-arm64 && cmake --build build/android-arm64
-# 2. resources + base apk
-aapt2 compile --dir android/res -o build/res.zip
-aapt2 link -o build/base.apk --manifest android/AndroidManifest.xml \
-    -I $NDK/toolchains/llvm/prebuilt/*/sysroot/usr/lib/android-36/android.jar \
+# 1. native libs per ABI (NDK toolchain; see scripts/build_android.sh)
+NDK="$PINNED_NDK" scripts/build_android.sh arm64-v8a x86_64 armeabi-v7a
+# 2. resources + base APK (aapt2; manifest + app/res from the scaffold)
+aapt2 compile --dir app/res -o build/res.zip
+aapt2 link -o build/base.apk --manifest app/AndroidManifest.xml \
+    -I "$SDK/platforms/android-37/android.jar" \
     -R build/res.zip --auto-add-overlay
-# 3. merge libs, align, sign
-zip -j build/base.apk lib/arm64-v8a/libopenmonitor.so   # into lib/arm64-v8a/
+    # SDK platform jar: sdkmanager 'platforms;android-37' (matches targetSdk)
+# 3. merge ALL ABI lib trees into ONE universal APK, each at
+#    lib/<abi>/libopenmonitor.so  (arm64-v8a, armeabi-v7a, x86_64)
+# 4. align (16 KB pages) + sign
 zipalign -p 16 build/base.apk build/aligned.apk
-apksigner sign --ks ~/.android/debug.keystore build/aligned.apk  # -> openmonitor-debug.apk
-adb install -r openmonitor-debug.apk
+apksigner sign --ks "$RELEASE_KEYSTORE" build/aligned.apk   # release key from CI secrets
+#    -> OpenMonitor-v<version>-universal.apk  (the sole release asset, §8)
+sha256sum OpenMonitor-v*-universal.apk > checksums.txt
+adb install -r OpenMonitor-v*-universal.apk
 ```
+
+**Universal = the same pipeline with every ABI's `.so` tree in one APK.**
+The tag-triggered release workflow (§8) does build → sign → sha256 →
+`gh release create`. Internal/debug builds use a local debug keystore
+instead of the release key — but note that debug-signed and release-signed
+installs cannot update over each other either (different signatures).
