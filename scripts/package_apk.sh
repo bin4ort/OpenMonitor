@@ -102,6 +102,17 @@ APKSIGNER="$BUILD_TOOLS/apksigner"
 [ -x "$ZIPALIGN" ] || die "$BUILD_TOOLS does not contain zipalign"
 [ -x "$APKSIGNER" ] || die "$BUILD_TOOLS does not contain apksigner"
 
+# --- llvm-strip (NDK): strip debug info from the .so that goes INTO the apk --
+# RelWithDebInfo debug info (.symtab/.debug_*) dominates the APK size (~32 MB
+# per ABI unstripped -> ~7 MB stripped). The build tree keeps the unstripped
+# .so for debugging; only the staging copy is stripped (see build_apk). Like
+# the objdump alignment check below, this is optional — without NDK we ship
+# unstripped and warn.
+STRIP=""
+if [ -n "${NDK:-}" ]; then
+  STRIP="$(ls -1 "$NDK"/toolchains/llvm/prebuilt/*/bin/llvm-strip 2>/dev/null | head -1 || true)"
+fi
+
 # --- locate android.jar for aapt2 link ---------------------------------------
 if [ -z "${ANDROID_JAR:-}" ]; then
   # Older NDKs ship android.jar in the sysroot (SPEC.md Appendix B path);
@@ -209,7 +220,17 @@ build_apk() {
     SO="$BUILD/android-${ABI}/app/libopenmonitor.so"
     [ -f "$SO" ] || die "build/android-${ABI}/app/libopenmonitor.so missing — run scripts/build_android.sh ${ABI} first"
     mkdir -p "$STAGE/lib/${ABI}"
+    # Ship a STRIPPED .so: --strip-unneeded drops .symtab/.debug_* (the bulk of
+    # a RelWithDebInfo build) but keeps .dynsym, so the runtime still resolves
+    # android_main. Stripping the staging copy leaves the build tree unstripped
+    # for debugging (the objdump check below reads it); strip never changes
+    # LOAD-segment alignment, and install+run on the emulator is the real proof.
     cp "$SO" "$STAGE/lib/${ABI}/libopenmonitor.so"
+    if [ -n "$STRIP" ]; then
+      "$STRIP" --strip-unneeded "$STAGE/lib/${ABI}/libopenmonitor.so"
+    else
+      echo "package_apk: WARNING: llvm-strip not found (set NDK); shipping UNSTRIPPED ${ABI} .so" >&2
+    fi
     LIBS+=("lib/${ABI}/libopenmonitor.so")
   done
   (cd "$STAGE" && zip -q -0 -X "$BASE" classes.dex "${LIBS[@]}")
