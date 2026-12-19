@@ -198,10 +198,16 @@ OpenMonitor/
 
 ## 6. UI specification (v1)
 
-- **Layout:** top tab bar `CPU | MEM | NET | PROC | ⚙`, content area below.
-  Portrait and landscape both supported (landscape widens graph + list side by
-  side). `resizeableActivity=true`; edge-to-edge handled or explicitly opted
-  out at M5 (decide during polish, record here).
+- **Layout:** top tab bar `CPU | MEM | NET | PROC | gear-icon`, content area
+  below. Portrait and landscape both supported (landscape widens graph + list
+  side by side). `resizeableActivity=true`; edge-to-edge handled or explicitly
+  opted out at M5 (decide during polish, record here).
+- **Icons (user rule, permanent):** never use emojis or special Unicode
+  symbols as icons. All icons are custom SVG sources committed under
+  `assets/icons/`, rendered through the project's icon pipeline (density-
+  scaled textures via `ImDrawList::AddImage`, or a baked icon font — the
+  UI workstream documents the chosen pipeline here once fixed). Plain text
+  labels and punctuation (·, °, %) are not icons and are unaffected.
 - **Each tab:** headline numbers (big, monospace) on top, ImPlot history graph
   in the middle, detail rows/list at the bottom.
 - **Theme:** dark, high-contrast, per-metric accent colors; btop-like density.
