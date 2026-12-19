@@ -1,0 +1,5 @@
+Filename				Type		Size		Used	Priority
+/dev/block/zram0      partition      393212	393212	  -2
+/swapfile			file		1048576	0		-2
+broken row
+/dev/block/zram1      partition      524288	junk	-2

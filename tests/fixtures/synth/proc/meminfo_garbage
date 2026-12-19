@@ -1,0 +1,5 @@
+MemTotal:        abc kB
+MemFree:
+Cached: 123
+Committed_AS: -5 kB
+MemAvailable: 4096 kB
