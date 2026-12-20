@@ -72,8 +72,11 @@ platform facts change; update AGENTS.local.md when the environment changes.
   DENIED — `/proc/stat` (**dontaudit-suppressed: no avc log ever appears**),
   `/proc/loadavg`, `/proc/swaps`, `/proc/vmstat`, `/proc/uptime`,
   `/proc/pressure/*`, `/proc/net/*`, `/sys/class/thermal`,
-  `/sys/class/power_supply`. READABLE — `/proc/meminfo`, same-uid
-  `/proc/<pid>/*`, sysfs cpufreq, `/sys/devices/system/cpu/online`.
+  `/sys/class/power_supply`. READABLE — `/proc/meminfo`, same-UID
+  `/proc/<pid>/*` **within the same SELinux domain** (run-as victims live in
+  `u:r:runas_app:s0` — same UID is NOT enough under Enforcing; the scanner
+  silently skips them, dontaudit-suppressed), sysfs cpufreq,
+  `/sys/devices/system/cpu/online`.
   Retail devices may differ — probe per device (issue #8 options pending).
 - JNI: `JNI_OnLoad` is NOT called for NativeActivity libs; dlopen of
   libjavacore is blocked by the linker namespace; sanctioned VM route =
