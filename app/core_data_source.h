@@ -57,6 +57,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/gpu_npu.h"
 #include "core/net.hpp"
 #include "core/om_core.hpp"
 #include "core/proc.hpp"
@@ -80,6 +81,10 @@ struct Published {
     om::ui::MemSample mem;
     std::vector<om::ui::ProcessSample> processes;  // sorted by CPU% desc
     om::ui::NetSample net;
+    // GPU/NPU foundation (feat/gpu-npu-base, ADDITIVE): probe-driven devfreq
+    // scan + optional Adreno kgsl / Mali vendor probes (core/gpu_npu.h).
+    om::ui::GpuSample gpu;
+    om::ui::NpuSample npu;
 
     // Storage backing the views/spans above.
     std::string governor;
@@ -88,6 +93,18 @@ struct Published {
     std::vector<std::string> proc_states;
     std::vector<std::string> iface_names;
     std::vector<om::ui::NetIfaceView> ifaces;
+    // GPU/NPU storage (same string_view-into-storage convention): parallel
+    // name/kind/governor strings per classified devfreq bucket, plus the
+    // device views and Adreno per-process GPU memory.
+    std::vector<std::string> gpu_dev_names;
+    std::vector<std::string> gpu_dev_kinds;
+    std::vector<std::string> gpu_dev_govs;
+    std::vector<om::ui::DevfreqDeviceView> gpu_devices;
+    std::vector<om::ui::GpuProcMemView> gpu_proc_mem;
+    std::vector<std::string> npu_dev_names;
+    std::vector<std::string> npu_dev_kinds;
+    std::vector<std::string> npu_dev_govs;
+    std::vector<om::ui::DevfreqDeviceView> npu_devices;
 
     // Histories: contiguous, oldest->newest, linearized at tick time
     // (SPEC §5: the core rings wrap; published views never do).
@@ -124,6 +141,8 @@ public:
     om::ui::MemSample GetMem() override;
     std::span<const om::ui::ProcessSample> TopProcesses() override;
     om::ui::NetSample GetNet() override;
+    om::ui::GpuSample GetGpu() override;
+    om::ui::NpuSample GetNpu() override;
     std::span<const float> CpuTotalHistory() override;
     std::span<const float> CpuCoreHistory(int core) override;
     std::span<const float> MemUsedHistory() override;
@@ -185,6 +204,10 @@ private:
     // MapNet/MapProcs are non-const: they advance the delta engines' state.
     void MapNet(Published& pub, double elapsed_s);
     void MapProcs(Published& pub, double elapsed_s);
+    // GPU/NPU (feat/gpu-npu-base): probe-driven sysfs scan each cycle — cheap
+    // (a handful of small virtual files), const, no delta state.
+    void MapGpu(Published& pub) const;
+    void MapNpu(Published& pub) const;
     void LinearizeHistories(Published& pub) const;
 
     // Immutable roots + engines; mutated only by the sampler thread

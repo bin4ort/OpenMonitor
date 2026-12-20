@@ -80,6 +80,45 @@ struct NetSample {
     int tcp_established = -1;                  // <0 = unavailable
 };
 
+// ---------------------------------------------------------------------------
+// GPU/NPU foundation contract (feat/gpu-npu-base, ADDITIVE — not frozen yet;
+// sibling workstreams may evolve these, extend additively). Views follow the
+// same conventions as above: unavailable = negative float / empty string_view
+// (SPEC §7), string_views point into producer-owned storage. The producer is
+// CoreDataSource (app/core_data_source), backed by the probe-driven collectors
+// in core/gpu_npu.h: devfreq class entries + optional Adreno kgsl / Mali
+// platform vendor probes. Devices are classified by a documented name-token
+// heuristic (core/gpu_npu.h); "other"-classified devices are never shown as
+// GPU/NPU.
+// ---------------------------------------------------------------------------
+struct DevfreqDeviceView {
+    std::string_view name;          // devfreq device directory name
+    std::string_view kind;          // classification: "gpu"/"npu"/"ddr"/"cpu"/"other"
+    float cur_freq_mhz = -1.0f;     // <0 = unavailable
+    float min_freq_mhz = -1.0f;     // <0 = unavailable
+    float max_freq_mhz = -1.0f;     // <0 = unavailable
+    float load_percent = -1.0f;     // <0 = unavailable (kernel cur_load, 0..100)
+    std::uint64_t transition_count = 0;
+    bool has_transition_count = false; // false = trans_stat node missing
+    std::string_view governor;      // empty = unavailable
+};
+
+struct GpuProcMemView {
+    std::uint64_t pid = 0;
+    std::uint64_t mem_bytes = 0;    // GPU memory currently allocated by the process
+};
+
+struct GpuSample {
+    std::span<const DevfreqDeviceView> devices; // devfreq entries classified as GPU
+    float busy_percent = -1.0f;   // vendor GPU busy % (Adreno kgsl); <0 = unavailable
+    float kgsl_freq_mhz = -1.0f;  // Adreno kgsl gpu_frequency fallback; <0 = unavailable
+    std::span<const GpuProcMemView> proc_mem;   // per-process GPU memory; empty = not exposed
+};
+
+struct NpuSample {
+    std::span<const DevfreqDeviceView> devices; // devfreq entries classified as NPU
+};
+
 class IDataSource {
 public:
     virtual ~IDataSource() = default;
@@ -96,6 +135,13 @@ public:
 
     // NET tab (frozen contract — see comment above).
     virtual NetSample GetNet() = 0;
+
+    // GPU/NPU tabs (feat/gpu-npu-base, ADDITIVE). Default implementations
+    // return the honest empty state so existing IDataSource implementations
+    // (placeholder source, test fakes) stay source-compatible; the real
+    // CoreDataSource overrides them.
+    virtual GpuSample GetGpu() { return {}; }
+    virtual NpuSample GetNpu() { return {}; }
 
     // History views (contiguous, oldest->newest).
     virtual std::span<const float> CpuTotalHistory() = 0;

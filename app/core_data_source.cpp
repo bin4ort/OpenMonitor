@@ -243,6 +243,18 @@ om::ui::NetSample CoreDataSource::GetNet() {
   return view->net;
 }
 
+om::ui::GpuSample CoreDataSource::GetGpu() {
+  const std::shared_ptr<const Published> view = CurrentView();
+  if (!view) return {};  // empty device list; busy_percent = -1
+  return view->gpu;
+}
+
+om::ui::NpuSample CoreDataSource::GetNpu() {
+  const std::shared_ptr<const Published> view = CurrentView();
+  if (!view) return {};  // empty device list
+  return view->npu;
+}
+
 std::span<const float> CoreDataSource::CpuTotalHistory() {
   const std::shared_ptr<const Published> view = CurrentView();
   if (!view) return {};
@@ -439,6 +451,8 @@ void CoreDataSource::TickOnce(double elapsed_s) {
     MapMem(*pub, snap);
     MapNet(*pub, elapsed_s);
     MapProcs(*pub, elapsed_s);
+    MapGpu(*pub);   // feat/gpu-npu-base: probe-driven, no delta state
+    MapNpu(*pub);
     LinearizeHistories(*pub);
 
 #if defined(__ANDROID__)
@@ -660,6 +674,86 @@ void CoreDataSource::MapProcs(Published& pub, double elapsed_s) {
     s.uid = r.uid.has_value() ? static_cast<int>(*r.uid) : -1;
     pub.processes.push_back(s);
   }
+}
+
+namespace {
+
+// Raw devfreq/kgsl frequency -> MHz via the core unit heuristic; missing or
+// implausible -> -1 (unavailable, SPEC §7 — never a fabricated number).
+float DevfreqMhzOrUnavailable(std::optional<std::uint64_t> raw) {
+  if (!raw.has_value()) return -1.0f;
+  const std::optional<float> mhz = om::devfreq_raw_to_mhz(*raw);
+  return mhz.has_value() ? *mhz : -1.0f;
+}
+
+// Fill one classified devfreq bucket (GPU or NPU) of a fresh Published:
+// storage strings first, then the views whose string_views point into them
+// (the pub-owns-storage convention MapProcs/MapNet already use). Entries of
+// other classes are skipped — an "other"-classified device is never shown as
+// GPU/NPU (core/gpu_npu.h documents the classification heuristic).
+void MapDevfreqBucket(const om::GpuNpuScan& scan, om::DevfreqClass klass,
+                      std::vector<std::string>& names,
+                      std::vector<std::string>& kinds,
+                      std::vector<std::string>& govs,
+                      std::vector<om::ui::DevfreqDeviceView>& out) {
+  for (const om::DevfreqEntry& e : scan.entries) {
+    if (e.klass != klass) continue;
+    names.push_back(e.name);
+    kinds.push_back(std::string(om::devfreq_class_name(e.klass)));
+    govs.push_back(e.governor);
+    om::ui::DevfreqDeviceView v;
+    v.name = names.back();
+    v.kind = kinds.back();
+    v.cur_freq_mhz = DevfreqMhzOrUnavailable(e.cur_freq_raw);
+    v.min_freq_mhz = DevfreqMhzOrUnavailable(e.min_freq_raw);
+    v.max_freq_mhz = DevfreqMhzOrUnavailable(e.max_freq_raw);
+    v.load_percent = e.load_percent.has_value()
+                         ? static_cast<float>(*e.load_percent)
+                         : -1.0f;
+    v.transition_count = e.transition_count.value_or(0);
+    v.has_transition_count = e.transition_count.has_value();
+    v.governor = govs.back();
+    out.push_back(v);
+  }
+}
+
+}  // namespace
+
+void CoreDataSource::MapGpu(Published& pub) const {
+  // Probe-driven scan each cycle: cheap (a handful of sysfs directories and
+  // small virtual files — MapProcs' /proc walk dominates the tick), no delta
+  // state. Everything is optional; missing nodes stay -1/empty (SPEC §7).
+  const om::GpuNpuScan scan = om::read_gpu_npu(root_);
+
+  MapDevfreqBucket(scan, om::DevfreqClass::Gpu, pub.gpu_dev_names,
+                   pub.gpu_dev_kinds, pub.gpu_dev_govs, pub.gpu_devices);
+
+  for (const om::GpuProcMem& pm : scan.vendor.proc_mem) {
+    pub.gpu_proc_mem.push_back(
+        om::ui::GpuProcMemView{.pid = pm.pid, .mem_bytes = pm.mem_bytes});
+  }
+
+  pub.gpu.devices = pub.gpu_devices;
+  pub.gpu.proc_mem = pub.gpu_proc_mem;
+  pub.gpu.busy_percent = scan.vendor.busy_percent.has_value()
+                             ? static_cast<float>(*scan.vendor.busy_percent)
+                             : -1.0f;
+  // Adreno kgsl gpu_frequency: fallback frequency when the devfreq class
+  // does not expose the GPU (same Hz/kHz unit caveat as devfreq).
+  pub.gpu.kgsl_freq_mhz = DevfreqMhzOrUnavailable(scan.vendor.gpu_freq_raw);
+}
+
+void CoreDataSource::MapNpu(Published& pub) const {
+  // Same scan as MapGpu (a second cheap pass; the two tabs stay independent).
+  // There is no public kernel NPU compute-statistics interface — an NPU that
+  // exposes no devfreq entry simply yields an empty device list, the honest
+  // state the NPU tab explains.
+  const om::GpuNpuScan scan = om::read_gpu_npu(root_);
+
+  MapDevfreqBucket(scan, om::DevfreqClass::Npu, pub.npu_dev_names,
+                   pub.npu_dev_kinds, pub.npu_dev_govs, pub.npu_devices);
+
+  pub.npu.devices = pub.npu_devices;
 }
 
 void CoreDataSource::LinearizeHistories(Published& pub) const {
