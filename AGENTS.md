@@ -17,8 +17,11 @@ platform facts change; update AGENTS.local.md when the environment changes.
   minSdk 26 / targetSdk 37.
 - State: v0.3.0 in development. Real-data layer live (`CoreDataSource` over
   `om::Sampler`: dedicated sampler thread, lock-free publication, TSAN
-  clean). Host suite ~165 cases / ~1.17M assertions. Universal APK ~18 MB
-  (stripped, 3 ABIs).
+  clean). Landed since: CPU frequency meter (per-core + cluster, issue
+  #20), GPU/NPU foundation collectors (best-effort devfreq/kgsl/Mali scan,
+  honest empty states, issue #22), notification rules engine + JNI delivery
+  foundation (issue #21; rules ship disabled). Host suite 217 cases /
+  ~1.32M assertions. Universal APK ~18 MB (stripped, 3 ABIs).
 - Device-verification status: MEM/PROC/BATT verified on emulator; CPU grid
   headless-only (platform denial, issue #8); NET degrades (issue #2).
 
