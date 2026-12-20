@@ -10,11 +10,83 @@
 #include <algorithm>
 #include <cctype>
 
+#if defined(__ANDROID__)
+// Issue #8 diagnostics (feat/cpu-diag): log what the APP PROCESS actually
+// sees when it reads /proc/stat. The CPU tab reports zero cores on the API
+// 37 emulator while every other collector in the same sampler tick works,
+// so the per-tick probe below captures open/read errno, byte counts, the
+// first bytes of content, the parser verdict and the delta-engine state.
+// Tag "OpenMonitor", prefix "diag:". Removed once the root cause lands.
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <sys/stat.h>
+
+#include <android/log.h>
+#endif
+
 #include "internal.hpp"
 
 namespace om {
 
 namespace {
+
+#if defined(__ANDROID__)
+constexpr const char* kDiagTag = "OpenMonitor";
+
+// Standalone errno-capturing replica of internal::read_file for /proc/stat:
+// reports fopen/fstat/fread outcomes plus the first line of content, so a
+// failure here is attributable to a specific syscall.
+void DiagLogStatProbe(const std::string& path) {
+  errno = 0;
+  FILE* f = std::fopen(path.c_str(), "r");
+  if (f == nullptr) {
+    __android_log_print(ANDROID_LOG_WARN, kDiagTag,
+                        "diag: stat probe: fopen(%s) FAILED errno=%d",
+                        path.c_str(), errno);
+    return;
+  }
+
+  struct stat st {};
+  errno = 0;
+  const bool fstat_ok = (::fstat(fileno(f), &st) == 0);
+  const int fstat_errno = errno;
+
+  char head[96];
+  head[0] = '\0';
+  bool have_head = false;
+  std::size_t total = 0;
+  bool ferror_seen = false;
+  char buf[4096];
+  for (;;) {
+    errno = 0;
+    const std::size_t n = std::fread(buf, 1, sizeof(buf), f);
+    if (n > 0) {
+      total += n;
+      if (!have_head) {
+        have_head = true;
+        const std::size_t m = n < sizeof(head) - 1 ? n : sizeof(head) - 1;
+        std::memcpy(head, buf, m);
+        head[m] = '\0';
+      }
+    }
+    if (n < sizeof(buf)) {
+      if (std::ferror(f) != 0) ferror_seen = true;
+      break;
+    }
+  }
+  if (char* nl = std::strchr(head, '\n')) *nl = '\0';
+  std::fclose(f);
+
+  __android_log_print(
+      ANDROID_LOG_WARN, kDiagTag,
+      "diag: stat probe: %s fstat_ok=%d fstat_errno=%d is_dir=%d bytes=%zu "
+      "ferror=%d head=[%s]",
+      path.c_str(), fstat_ok ? 1 : 0, fstat_errno,
+      (fstat_ok && S_ISDIR(st.st_mode)) ? 1 : 0, total, ferror_seen ? 1 : 0,
+      head);
+}
+#endif  // __ANDROID__
 
 using internal::all_digits;
 using internal::parse_i64;
@@ -97,9 +169,27 @@ CpuStatSample parse_cpu_stat(std::string_view text) noexcept {
 }
 
 CpuStatSample read_cpu_stat(const ProcfsRoot& root) noexcept {
-  auto text = internal::read_file(root.proc_path("stat"));
+  const std::string path = root.proc_path("stat");
+#if defined(__ANDROID__)
+  DiagLogStatProbe(path);  // issue #8: errno/bytes/content the app sees
+#endif
+  auto text = internal::read_file(path);
+#if defined(__ANDROID__)
+  __android_log_print(ANDROID_LOG_WARN, kDiagTag, "diag: read_file(%s) -> %s",
+                      path.c_str(), text ? "ok" : "nullopt");
+#endif
   if (!text) return CpuStatSample{};  // ok=false: node missing/unreadable
-  return parse_cpu_stat(*text);
+  CpuStatSample out = parse_cpu_stat(*text);
+#if defined(__ANDROID__)
+  __android_log_print(
+      ANDROID_LOG_WARN, kDiagTag,
+      "diag: parse_cpu_stat: ok=%d total=%d cores=%zu ctxt=%d intr=%d "
+      "text_bytes=%zu",
+      out.ok ? 1 : 0, out.total.has_value() ? 1 : 0, out.cores.size(),
+      out.ctxt.has_value() ? 1 : 0, out.intr.has_value() ? 1 : 0,
+      text->size());
+#endif
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -334,6 +424,14 @@ std::optional<double> counter_rate(std::uint64_t prev, std::uint64_t cur,
 
 CpuUsage CpuDeltaEngine::update(const CpuStatSample& cur,
                                 double elapsed_s) {
+#if defined(__ANDROID__)
+  __android_log_print(
+      ANDROID_LOG_WARN, kDiagTag,
+      "diag: cpu engine: had_prev=%d cur.ok=%d cur.cores=%zu cur.total=%d "
+      "elapsed=%.3f",
+      prev_.has_value() ? 1 : 0, cur.ok ? 1 : 0, cur.cores.size(),
+      cur.total.has_value() ? 1 : 0, elapsed_s);
+#endif
   CpuUsage usage;
   if (prev_) {
     const CpuStatSample& prev = *prev_;
@@ -366,6 +464,13 @@ CpuUsage CpuDeltaEngine::update(const CpuStatSample& cur,
         prev.intr && cur.intr ? counter_rate(*prev.intr, *cur.intr, elapsed_s)
                               : std::nullopt;
   }
+#if defined(__ANDROID__)
+  __android_log_print(
+      ANDROID_LOG_WARN, kDiagTag,
+      "diag: cpu engine: -> total_busy_pct=%s core_busy_pct=%zu",
+      usage.total_busy_pct.has_value() ? "set" : "nullopt",
+      usage.core_busy_pct.size());
+#endif
   prev_ = cur;
   return usage;
 }

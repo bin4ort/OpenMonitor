@@ -16,6 +16,55 @@
 #include <cstddef>
 #include <utility>
 
+#if defined(__ANDROID__)
+// Issue #8 diagnostics (feat/cpu-diag): this TU is textually included by the
+// host test suite, so every Android log call stays behind __ANDROID__.
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+
+#include <android/log.h>
+constexpr const char* kDiagTag = "OpenMonitor";
+
+// Issue #8 fix-proposal groundwork: one-shot map (first tick) of which
+// system-wide CPU data sources the app context can actually read on this
+// platform — the /proc/stat denial is platform SELinux policy, so the fix
+// proposal needs to know what IS reachable from untrusted_app.
+void DiagLogCandidateSources() {
+  static const char* const kPaths[] = {
+      "/proc/stat",
+      "/proc/vmstat",
+      "/proc/uptime",
+      "/proc/pressure/cpu",
+      "/proc/pressure/memory",
+      "/proc/self/stat",
+      "/sys/devices/system/cpu/cpu0/cpufreq/stats/time_in_state",
+      "/sys/devices/system/cpu/cpu0/cpufreq/stats/total_trans",
+      "/sys/devices/system/cpu/online",
+  };
+  for (const char* p : kPaths) {
+    errno = 0;
+    FILE* f = std::fopen(p, "r");
+    if (f == nullptr) {
+      __android_log_print(ANDROID_LOG_WARN, kDiagTag,
+                          "diag: candidate %s: fopen errno=%d", p, errno);
+      continue;
+    }
+    char buf[256];
+    errno = 0;
+    const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    const int read_errno = errno;
+    buf[n] = '\0';
+    if (char* nl = std::strchr(buf, '\n')) *nl = '\0';
+    std::fclose(f);
+    __android_log_print(
+        ANDROID_LOG_WARN, kDiagTag,
+        "diag: candidate %s: bytes_read=%zu read_errno=%d first=[%s]", p, n,
+        read_errno, buf);
+  }
+}
+#endif
+
 namespace om::app {
 
 namespace {
@@ -143,15 +192,32 @@ void CoreDataSource::Update(float dt_seconds) {
 
 om::ui::CpuSample CoreDataSource::GetCpu() {
   const std::shared_ptr<const Published> view = CurrentView();
+  om::ui::CpuSample s;
   if (!view) {
     // No publication yet: everything unavailable (SPEC §7 — never fabricate;
     // note the struct defaults are 0, which would render as a fake "0%").
-    om::ui::CpuSample s;
     s.total_percent = -1.0f;
     s.load_1 = s.load_5 = s.load_15 = -1.0f;
-    return s;
+  } else {
+    s = view->cpu;
   }
-  return view->cpu;
+#if defined(__ANDROID__)
+  // Issue #8 diagnostics: what the render thread actually receives. The
+  // render loop calls this every frame, so log only on change.
+  static thread_local float last_total = -12345.0f;
+  static thread_local std::size_t last_cores = static_cast<std::size_t>(-1);
+  if (s.total_percent != last_total ||
+      s.per_core_percent.size() != last_cores) {
+    last_total = s.total_percent;
+    last_cores = s.per_core_percent.size();
+    __android_log_print(
+        ANDROID_LOG_WARN, kDiagTag,
+        "diag: GetCpu: view=%s total_percent=%.2f per_core=%zu load_1=%.2f",
+        view ? "published" : "none", s.total_percent,
+        s.per_core_percent.size(), s.load_1);
+  }
+#endif
+  return s;
 }
 
 om::ui::MemSample CoreDataSource::GetMem() {
@@ -225,6 +291,14 @@ void CoreDataSource::EnsureStarted() {
   std::lock_guard<std::mutex> lk(run_mutex_);
   if (started_ || stopping_) return;
   started_ = true;
+#if defined(__ANDROID__)
+  __android_log_print(
+      ANDROID_LOG_WARN, kDiagTag,
+      "diag: sampler thread starting: proc=%s sys=%s interval_ms=%d gen=%llu",
+      root_.proc.c_str(), root_.sys.c_str(),
+      refresh_interval_ms_.load(std::memory_order_relaxed),
+      static_cast<unsigned long long>(instance_gen_));
+#endif
   thread_ = std::thread([this] { Run(); });
 }
 
@@ -357,11 +431,28 @@ void CoreDataSource::TickOnce(double elapsed_s) {
     const om::Snapshot& snap = sampler_.tick(elapsed_s);
     pub->timestamp_s = snap.timestamp_s;
 
+#if defined(__ANDROID__)
+    if (pub->sequence == 1) DiagLogCandidateSources();  // issue #8, one-shot
+#endif
+
     MapCpu(*pub, snap);
     MapMem(*pub, snap);
     MapNet(*pub, elapsed_s);
     MapProcs(*pub, elapsed_s);
     LinearizeHistories(*pub);
+
+#if defined(__ANDROID__)
+    // Issue #8 diagnostics: one line per sampling cycle — what the CPU
+    // branch of this tick produced (core_count / total) and how much other
+    // data rode along in the same publication.
+    __android_log_print(
+        ANDROID_LOG_WARN, kDiagTag,
+        "diag: tick seq=%llu elapsed=%.3f core_count=%d total_pct=%.2f "
+        "load1=%.2f procs=%zu mem_total_mib=%.0f hist=%zu",
+        static_cast<unsigned long long>(pub->sequence), elapsed_s,
+        pub->core_count, pub->cpu.total_percent, pub->cpu.load_1,
+        pub->processes.size(), pub->mem.total_mib, pub->cpu_total_hist.size());
+#endif
 
     out = std::move(pub);
   }
@@ -599,16 +690,39 @@ void CoreDataSource::LinearizeHistories(Published& pub) const {
     }
   }
 
-  // Memory used / swap used (MiB) per snapshot.
+  // Memory used / swap used percent per snapshot (issue #9: the MEM tab
+  // graph is labelled "%" — ui/tabs/tab_mem.cpp — and the placeholder data
+  // source has always published percent; publishing raw MiB here made the
+  // filled RAM series overshoot the 0-100 axis and render as a solid
+  // full-height block). Used = MemTotal - MemAvailable (SPEC §7), as a
+  // percent of MemTotal. Swap: used/total percent; 0% when no swap device
+  // exists (SwapTotal == 0 — nothing can be swapped); -1 when either
+  // operand is unavailable (never fabricate).
   pub.mem_used_hist.reserve(n);
   pub.mem_swap_hist.reserve(n);
   for (const om::Snapshot& s : ring) {
-    if (const std::optional<std::uint64_t> used = s.mem.info.used_kb()) {
-      pub.mem_used_hist.push_back(static_cast<float>(*used / 1024.0));
+    const om::MemInfo& info = s.mem.info;
+    if (const std::optional<std::uint64_t> used = info.used_kb()) {
+      if (info.mem_total_kb && *info.mem_total_kb > 0) {
+        pub.mem_used_hist.push_back(static_cast<float>(
+            static_cast<double>(*used) * 100.0 /
+            static_cast<double>(*info.mem_total_kb)));
+      } else {
+        pub.mem_used_hist.push_back(-1.0f);
+      }
     } else {
       pub.mem_used_hist.push_back(-1.0f);
     }
-    pub.mem_swap_hist.push_back(SwapTotalsMiB(s.mem).second);
+    const auto [swap_total_mib, swap_used_mib] = SwapTotalsMiB(s.mem);
+    if (swap_total_mib >= 0.0f && swap_used_mib >= 0.0f) {
+      pub.mem_swap_hist.push_back(swap_total_mib > 0.0f
+                                      ? static_cast<float>(
+                                            swap_used_mib * 100.0f /
+                                            swap_total_mib)
+                                      : 0.0f);
+    } else {
+      pub.mem_swap_hist.push_back(-1.0f);
+    }
   }
 
   // NET aggregate rates: the rings already hold one float per tick.
