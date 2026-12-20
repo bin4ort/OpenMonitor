@@ -26,8 +26,11 @@ const AccentPreset* AccentPresets();
 int AccentPresetCount();
 ImVec4 AccentForIndex(int index);
 
-// Modal overlay; call every frame. *p_open drives visibility (gear button /
-// close button). Accent changes re-apply the theme immediately.
+// Modal overlay; call every frame while the main window is current (inside
+// Begin/End — BeginPopupModal seeds the popup ID from the current window's ID
+// stack, which must match the gear's OpenPopup). *p_open is a mirror of the
+// popup's open state (the gear reads it for its highlight); the ImGui popup
+// stack is the source of truth. Accent changes re-apply the theme immediately.
 void DrawSettingsOverlay(bool* p_open, UiSettings& settings, ThemeColors& colors);
 
 } // namespace om::ui

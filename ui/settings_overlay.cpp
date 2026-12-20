@@ -37,8 +37,14 @@ ImVec4 AccentForIndex(int index) {
 }
 
 void DrawSettingsOverlay(bool* p_open, UiSettings& settings, ThemeColors& colors) {
-    if (!ImGui::BeginPopupModal("om_settings_overlay", p_open, ImGuiWindowFlags_AlwaysAutoResize))
-        return;
+    // The popup stack is the single source of truth; *p_open is a mirror the
+    // gear button reads for its active highlight (tab_shell.cpp). BeginPopupModal
+    // is passed nullptr so it never auto-closes on a stale *p_open (the gear
+    // only calls OpenPopup and never sets the bool); we mirror the result back.
+    const bool open =
+        ImGui::BeginPopupModal("om_settings_overlay", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    if (p_open != nullptr) *p_open = open;
+    if (!open) return;
 
     ImGui::PushStyleColor(ImGuiCol_Text, colors.text_dim);
     ImGui::TextUnformatted("Settings - in-memory only in v1 (nothing is persisted)");

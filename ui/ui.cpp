@@ -75,11 +75,19 @@ void OmUiFrame(UiContext& ctx, float dt) {
     ImGui::BeginChild("##content", ImGui::GetContentRegionAvail(), ImGuiChildFlags_None);
     DrawTabContent(ctx.tabs, ctx);
     ImGui::EndChild();
-    ImGui::End();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleVar();
-
+    // Pop the main-window style overrides BEFORE the settings overlay so the
+    // modal popup does not inherit the nav-bar bottom padding / zero rounding.
+    // (LIFO: WindowRounding was pushed last, then WindowPadding.)
+    ImGui::PopStyleVar(); // WindowRounding
+    ImGui::PopStyleVar(); // WindowPadding
+    // The overlay must be drawn while the main window is still current (inside
+    // Begin/End): BeginPopupModal seeds the popup ID from the current window's
+    // ID stack, and the gear's OpenPopup (tab_shell.cpp) is seeded from the
+    // main window. Drawing it after End() would seed it from ImGui's implicit
+    // fallback window instead, so the IDs would never match and the popup would
+    // silently never open. See tests/test_settings_overlay.cpp.
     DrawSettingsOverlay(&ctx.tabs.settings_open, ctx.settings, ctx.colors);
+    ImGui::End();
 }
 
 void OmUiShutdown() {
