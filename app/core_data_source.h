@@ -91,12 +91,16 @@ struct Published {
 
     // Histories: contiguous, oldest->newest, linearized at tick time
     // (SPEC §5: the core rings wrap; published views never do).
-    std::vector<float> cpu_total_hist;
-    std::vector<std::vector<float>> cpu_core_hist;  // [core][sample]
-    std::vector<float> mem_used_hist;
-    std::vector<float> mem_swap_hist;
-    std::vector<float> net_rx_hist;                 // aggregate rx B/s
-    std::vector<float> net_tx_hist;                 // aggregate tx B/s
+    // Units follow the UI graph contracts (ui/data_source.h): CPU and MEM
+    // histories are 0-100 percent (-1 = unavailable); NET histories are
+    // bytes/s. See LinearizeHistories in the .cpp (issue #9: the MEM
+    // histories used to publish MiB into a "%" graph).
+    std::vector<float> cpu_total_hist;                // total busy %
+    std::vector<std::vector<float>> cpu_core_hist;    // [core][sample] busy %
+    std::vector<float> mem_used_hist;                 // RAM used %
+    std::vector<float> mem_swap_hist;                 // swap used % (0 = no swap device)
+    std::vector<float> net_rx_hist;                   // aggregate rx B/s
+    std::vector<float> net_tx_hist;                   // aggregate tx B/s
 };
 
 class CoreDataSource final : public om::ui::IDataSource {

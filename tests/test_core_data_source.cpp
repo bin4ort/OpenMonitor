@@ -182,10 +182,11 @@ TEST_CASE("real capture maps onto the frozen contract") {
   REQUIRE(ds.CpuTotalHistory().size() == 1);
   CHECK(ds.CpuTotalHistory()[0] == doctest::Approx(-1.0));
   REQUIRE(ds.MemUsedHistory().size() == 1);
+  // Percent of MemTotal (issue #9: the MEM graph is labelled "%").
   CHECK(ds.MemUsedHistory()[0] ==
-        doctest::Approx((65730696.0 - 60096888.0) / 1024.0));
+        doctest::Approx((65730696.0 - 60096888.0) * 100.0 / 65730696.0));
   REQUIRE(ds.MemSwapHistory().size() == 1);
-  CHECK(ds.MemSwapHistory()[0] == doctest::Approx(0.0));
+  CHECK(ds.MemSwapHistory()[0] == doctest::Approx(0.0));  // SwapTotal = 0
   REQUIRE(ds.NetRxHistory().size() == 1);
   CHECK(ds.NetRxHistory()[0] == doctest::Approx(-1.0));
   REQUIRE(ds.NetTxHistory().size() == 1);
@@ -446,8 +447,10 @@ TEST_CASE("histories linearize oldest->newest across the ring wrap") {
   REQUIRE(hist.size() == om::kHistoryCapacity);
   for (size_t k = 0; k < hist.size(); ++k) {
     const int tick = static_cast<int>(k) + 6;  // ring holds ticks 6..305
+    // Percent of MemTotal (issue #9): the MEM graph is labelled "%".
     const double expect =
-        (static_cast<double>(kTotalKb) - (60096888.0 - tick * 1000.0)) / 1024.0;
+        (static_cast<double>(kTotalKb) - (60096888.0 - tick * 1000.0)) *
+        100.0 / static_cast<double>(kTotalKb);
     CHECK(hist[k] == doctest::Approx(expect));
   }
   // Strictly increasing => order is oldest->newest (a wrap would break it).
@@ -464,6 +467,49 @@ TEST_CASE("histories linearize oldest->newest across the ring wrap") {
   CHECK(ds.NetTxHistory()[299] == doctest::Approx(-1.0));
   REQUIRE(ds.MemSwapHistory().size() == om::kHistoryCapacity);
   CHECK(ds.MemSwapHistory()[0] == doctest::Approx(0.0));  // SwapTotal = 0
+}
+
+// ---------------------------------------------------------------------------
+// MEM history units (issue #9): the MEM tab graph is labelled "%"
+// (ui/tabs/tab_mem.cpp) and the placeholder data source has always published
+// percent — CoreDataSource must publish RAM used and swap used as 0-100
+// percent, not MiB. No swap device -> 0%; missing operands -> -1.
+// ---------------------------------------------------------------------------
+TEST_CASE("mem histories publish percent, not MiB") {
+  TempProcfs tmp("mem_pct");
+  // Total 1,000,000 kB; available 750,000 kB -> used 250,000 kB = 25%.
+  // Swap total 4,000 kB, free 3,000 kB -> used 1,000 kB = 25%.
+  tmp.Write("meminfo",
+            "MemTotal:       1000000 kB\n"
+            "MemFree:         500000 kB\n"
+            "MemAvailable:    750000 kB\n"
+            "SwapTotal:       4000 kB\n"
+            "SwapFree:        3000 kB\n");
+  CoreDataSource ds(tmp.root());
+  ds.TickOnce(1.0);
+  REQUIRE(ds.MemUsedHistory().size() == 1);
+  CHECK(ds.MemUsedHistory()[0] == doctest::Approx(25.0));
+  REQUIRE(ds.MemSwapHistory().size() == 1);
+  CHECK(ds.MemSwapHistory()[0] == doctest::Approx(25.0));
+
+  // No swap device (SwapTotal = 0): swap history is 0%, not -1.
+  tmp.Write("meminfo",
+            "MemTotal:       1000000 kB\n"
+            "MemFree:         500000 kB\n"
+            "MemAvailable:    750000 kB\n"
+            "SwapTotal:          0 kB\n"
+            "SwapFree:          0 kB\n");
+  ds.TickOnce(1.0);
+  REQUIRE(ds.MemSwapHistory().size() == 2);
+  CHECK(ds.MemSwapHistory()[1] == doctest::Approx(0.0));
+
+  // meminfo missing entirely: both histories degrade to -1 (SPEC §7).
+  fs::remove(tmp.path() / "meminfo");
+  ds.TickOnce(1.0);
+  REQUIRE(ds.MemUsedHistory().size() == 3);
+  REQUIRE(ds.MemSwapHistory().size() == 3);
+  CHECK(ds.MemUsedHistory()[2] == doctest::Approx(-1.0));
+  CHECK(ds.MemSwapHistory()[2] == doctest::Approx(-1.0));
 }
 
 // ---------------------------------------------------------------------------

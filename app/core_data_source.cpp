@@ -19,8 +19,50 @@
 #if defined(__ANDROID__)
 // Issue #8 diagnostics (feat/cpu-diag): this TU is textually included by the
 // host test suite, so every Android log call stays behind __ANDROID__.
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+
 #include <android/log.h>
 constexpr const char* kDiagTag = "OpenMonitor";
+
+// Issue #8 fix-proposal groundwork: one-shot map (first tick) of which
+// system-wide CPU data sources the app context can actually read on this
+// platform — the /proc/stat denial is platform SELinux policy, so the fix
+// proposal needs to know what IS reachable from untrusted_app.
+void DiagLogCandidateSources() {
+  static const char* const kPaths[] = {
+      "/proc/stat",
+      "/proc/vmstat",
+      "/proc/uptime",
+      "/proc/pressure/cpu",
+      "/proc/pressure/memory",
+      "/proc/self/stat",
+      "/sys/devices/system/cpu/cpu0/cpufreq/stats/time_in_state",
+      "/sys/devices/system/cpu/cpu0/cpufreq/stats/total_trans",
+      "/sys/devices/system/cpu/online",
+  };
+  for (const char* p : kPaths) {
+    errno = 0;
+    FILE* f = std::fopen(p, "r");
+    if (f == nullptr) {
+      __android_log_print(ANDROID_LOG_WARN, kDiagTag,
+                          "diag: candidate %s: fopen errno=%d", p, errno);
+      continue;
+    }
+    char buf[256];
+    errno = 0;
+    const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    const int read_errno = errno;
+    buf[n] = '\0';
+    if (char* nl = std::strchr(buf, '\n')) *nl = '\0';
+    std::fclose(f);
+    __android_log_print(
+        ANDROID_LOG_WARN, kDiagTag,
+        "diag: candidate %s: bytes_read=%zu read_errno=%d first=[%s]", p, n,
+        read_errno, buf);
+  }
+}
 #endif
 
 namespace om::app {
@@ -389,6 +431,10 @@ void CoreDataSource::TickOnce(double elapsed_s) {
     const om::Snapshot& snap = sampler_.tick(elapsed_s);
     pub->timestamp_s = snap.timestamp_s;
 
+#if defined(__ANDROID__)
+    if (pub->sequence == 1) DiagLogCandidateSources();  // issue #8, one-shot
+#endif
+
     MapCpu(*pub, snap);
     MapMem(*pub, snap);
     MapNet(*pub, elapsed_s);
@@ -644,16 +690,39 @@ void CoreDataSource::LinearizeHistories(Published& pub) const {
     }
   }
 
-  // Memory used / swap used (MiB) per snapshot.
+  // Memory used / swap used percent per snapshot (issue #9: the MEM tab
+  // graph is labelled "%" — ui/tabs/tab_mem.cpp — and the placeholder data
+  // source has always published percent; publishing raw MiB here made the
+  // filled RAM series overshoot the 0-100 axis and render as a solid
+  // full-height block). Used = MemTotal - MemAvailable (SPEC §7), as a
+  // percent of MemTotal. Swap: used/total percent; 0% when no swap device
+  // exists (SwapTotal == 0 — nothing can be swapped); -1 when either
+  // operand is unavailable (never fabricate).
   pub.mem_used_hist.reserve(n);
   pub.mem_swap_hist.reserve(n);
   for (const om::Snapshot& s : ring) {
-    if (const std::optional<std::uint64_t> used = s.mem.info.used_kb()) {
-      pub.mem_used_hist.push_back(static_cast<float>(*used / 1024.0));
+    const om::MemInfo& info = s.mem.info;
+    if (const std::optional<std::uint64_t> used = info.used_kb()) {
+      if (info.mem_total_kb && *info.mem_total_kb > 0) {
+        pub.mem_used_hist.push_back(static_cast<float>(
+            static_cast<double>(*used) * 100.0 /
+            static_cast<double>(*info.mem_total_kb)));
+      } else {
+        pub.mem_used_hist.push_back(-1.0f);
+      }
     } else {
       pub.mem_used_hist.push_back(-1.0f);
     }
-    pub.mem_swap_hist.push_back(SwapTotalsMiB(s.mem).second);
+    const auto [swap_total_mib, swap_used_mib] = SwapTotalsMiB(s.mem);
+    if (swap_total_mib >= 0.0f && swap_used_mib >= 0.0f) {
+      pub.mem_swap_hist.push_back(swap_total_mib > 0.0f
+                                      ? static_cast<float>(
+                                            swap_used_mib * 100.0f /
+                                            swap_total_mib)
+                                      : 0.0f);
+    } else {
+      pub.mem_swap_hist.push_back(-1.0f);
+    }
   }
 
   // NET aggregate rates: the rings already hold one float per tick.
