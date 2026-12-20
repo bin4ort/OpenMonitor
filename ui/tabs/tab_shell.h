@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 OpenMonitor contributors
 //
-// Tab shell: the top bar (CPU | MEM | NET | PROC | gear) and content dispatch
-// (SPEC §6). Adding a tab: extend Tab + TabLabel/TabAccent, add a Draw*Tab
-// function and a case in DrawTabContent (see tabs/).
+// Tab shell: the top bar (CPU | MEM | NET | PROC | BATT | gear) and content
+// dispatch (SPEC §6). Adding a tab: extend Tab + TabLabel/TabAccent, add a
+// Draw*Tab function and a case in DrawTabContent (see tabs/).
 #pragma once
 
 #include "imgui.h"
@@ -14,7 +14,7 @@ namespace om::ui {
 
 struct UiContext; // defined in ui.h
 
-enum class Tab { Cpu = 0, Mem, Net, Proc, COUNT };
+enum class Tab { Cpu = 0, Mem, Net, Proc, Batt, COUNT };
 
 const char* TabLabel(Tab tab);
 ImVec4 TabAccent(Tab tab, const ThemeColors& colors);

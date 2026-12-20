@@ -32,6 +32,7 @@ const ThemeColors& DarkTheme() {
         .mem = ImVec4(0.70f, 0.60f, 0.95f, 1.0f),    // violet
         .net = ImVec4(0.95f, 0.75f, 0.35f, 1.0f),    // amber
         .proc = ImVec4(0.50f, 0.85f, 0.55f, 1.0f),   // green
+        .batt = ImVec4(0.62f, 0.86f, 0.38f, 1.0f),   // yellow-green (battery)
         .ok = ImVec4(0.45f, 0.80f, 0.50f, 1.0f),
         .warn = ImVec4(0.95f, 0.78f, 0.35f, 1.0f),
         .crit = ImVec4(0.94f, 0.42f, 0.38f, 1.0f),

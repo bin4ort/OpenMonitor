@@ -3,6 +3,7 @@
 #include "ui/tabs/tab_shell.h"
 
 #include "ui/icons/icon_font_data.h"
+#include "ui/tabs/tab_battery.h"
 #include "ui/tabs/tab_cpu.h"
 #include "ui/tabs/tab_mem.h"
 #include "ui/tabs/tab_net.h"
@@ -17,6 +18,7 @@ const char* TabLabel(Tab tab) {
         case Tab::Mem: return "MEM";
         case Tab::Net: return "NET";
         case Tab::Proc: return "PROC";
+        case Tab::Batt: return "BATT";
         case Tab::COUNT: break;
     }
     return "";
@@ -28,6 +30,7 @@ ImVec4 TabAccent(Tab tab, const ThemeColors& colors) {
         case Tab::Mem: return colors.mem;
         case Tab::Net: return colors.net;
         case Tab::Proc: return colors.proc;
+        case Tab::Batt: return colors.batt;
         case Tab::COUNT: break;
     }
     return colors.accent;
@@ -122,6 +125,19 @@ void DrawTabContent(TabShellState& state, UiContext& ctx) {
         case Tab::Proc:
             DrawProcTab(*ctx.data, ctx.colors);
             break;
+        case Tab::Batt: {
+            // Battery data is deliberately NOT part of IDataSource (issue
+            // #16): the app shell registers a BatterySource at load; with
+            // none registered there is nothing honest to show.
+            if (const om::BatterySource* batt = ActiveBatterySource()) {
+                DrawBatteryTab(*batt, ctx.colors);
+            } else {
+                ImGui::PushStyleColor(ImGuiCol_Text, ctx.colors.text_dim);
+                ImGui::TextUnformatted("battery source unavailable");
+                ImGui::PopStyleColor();
+            }
+            break;
+        }
         case Tab::COUNT:
             break;
     }
