@@ -50,6 +50,9 @@ change.
 ## Build / test / QA
 
 - Host: `scripts/build_host.sh` (doctest + headless ImGui, `OM_BUILD_UI=ON`).
+  Run the suite as `mkdir -p .tmptest && TMPDIR=$PWD/.tmptest
+  build/host/tests/om_tests` — tests write fixtures under TMPDIR and fail
+  (case-level, no assertion failures) if it is missing.
 - Android: `NDK=/home/user/Android/ndk/30.0.16248370`;
   `scripts/build_android.sh arm64-v8a armeabi-v7a x86_64`;
   `scripts/package_apk.sh --universal` (dex stub for Android 17, 16 KB
