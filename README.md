@@ -17,6 +17,10 @@ publication, TSAN-clean). Tabs:
   decision lands (see issues).
 - **PROC** — live process list with honest visibility scope: Android `hidepid`
   means an unprivileged app only sees processes of its own UID.
+- **BATT** — battery state + consumption rate. On modern Android
+  `/sys/class/power_supply` is SELinux-denied for apps, so this uses the
+  documented JNI BatteryManager route; per-app battery usage is impossible
+  unprivileged and is not shown.
 
 ## Install
 
