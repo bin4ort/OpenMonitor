@@ -24,8 +24,12 @@ feel rendered natively on Android. Touch-first, but also usable with mouse/track
 1. **C++ only.** Zero Java/Kotlin *application* sources. Build tooling (CMake,
    clang, aapt2, apksigner) is tooling, not app code — that is acceptable.
 2. **GPL-3.0-only.** No "or later". Every source file carries an SPDX header.
-3. **Zero runtime permissions.** No `INTERNET`, no storage, nothing. The app
-   physically cannot phone home. This is a feature and an F-Droid selling point.
+3. **Zero sensitive runtime permissions.** No `INTERNET`, no storage,
+   nothing — the app physically cannot phone home; a feature and an F-Droid
+   selling point. Single user-grantable exception (2026-12-20, user request):
+   `POST_NOTIFICATIONS` for alert delivery (API 33+; below that no permission
+   is needed). Notifications are off until the user grants it; everything
+   else works without it.
 4. **No root required.** Everything works on a stock, unmodified device.
 5. **Core is portable POSIX C++.** The stats engine has no Android dependencies,
    so it is unit-testable on the VM server and in CI, and the Android layer is a
@@ -40,18 +44,31 @@ feel rendered natively on Android. Touch-first, but also usable with mouse/track
 - **Network tab** — per-interface rates and totals, errors/drops, history
 - **Process tab** — process list of everything the OS lets an unprivileged app
   see (see §7.4 for the Android `hidepid` constraint — handled honestly in UI)
-- Settings overlay: refresh interval, loopback visibility, theme accent
+- Settings overlay: refresh interval, loopback visibility, theme accent,
+  screenshot capture, log folder, notification thresholds
 - About screen: version, license text pointer, source URL
+
+Added 2026-12-20 (user request, landing in 0.4.x):
+
+- **CPU frequency meter** — per-core current frequency (MHz) in the CPU tab
+  plus cluster min/max and governor where exposed; honest `-` where the
+  kernel exposes nothing.
+- **Notifications** — threshold alerts: CPU load, memory usage, temperature,
+  battery events. Pure-C++ rules engine (edge-triggered, cooldowns) + in-app
+  alert list + system delivery via pure JNI (§6, §7).
+- **GPU/NPU tab foundation** — scaffolding only: best-effort sysfs scan
+  (`/sys/class/devfreq/*`, vendor kgsl/Mali paths), honest empty states,
+  capability probe. Full GPU/NPU metrics remain long-term (table below).
 
 ### Explicitly out of scope (v1)
 
 | Item | Why / future note |
 |---|---|
-| **GPU tab** | Long-term candidate, NOT in this spec. No standardized Android API exists; vendor sysfs (`/sys/class/kgsl/...` Adreno, Mali `devfreq`/debugfs nodes) is OEM-specific and per-process GPU memory is typically root-only. Would need a capability-probe-driven best-effort design. |
-| **NPU tab** | Long-term candidate, NOT in this spec. No public kernel interface on any mainstream SoC; vendor SDKs (e.g. Qualcomm QNN/HTP) are proprietary/NDA-gated. Research note only. |
-| Battery/charging tab | Easy win later (`/sys/class/power_supply`), but not asked for; keep v1 lean. |
+| **GPU tab — full metrics** | Foundation shipped 2026-12-20 (best-effort scan + honest empty states); full per-engine/per-process metrics remain long-term. No standardized Android API exists; vendor sysfs (`/sys/class/kgsl/...` Adreno, Mali `devfreq` nodes) is OEM-specific and per-process GPU memory is often root-only. |
+| **NPU tab — real metrics** | Foundation only (devfreq scan + honest empty state). No public kernel interface on any mainstream SoC; vendor SDKs (e.g. Qualcomm QNN/HTP) are proprietary/NDA-gated. Research note only. |
+| ~~Battery/charging tab~~ | Shipped as the BATT tab (v0.2.0, `/sys/class/power_supply`). Per-app battery history remains out of scope (unavailable to unprivileged apps). |
 | Per-app network usage | Requires root or Shizuku-style bridge; interface-level only in v1. |
-| Process kill/actions | Requires root; v1 is read-only. |
+| Process kill (root-level) | Same-uid kill via `kill()` ships as a PROC action (2026-12-20); killing other-uid/system processes stays out of scope (invisible anyway, §7.4). |
 | Home-screen widget / status-bar overlay | Different architecture (Java widgets or accessibility); revisit post-v1. |
 | iOS / desktop | Android only. |
 | i18n beyond English | String table structured for it; English only for v1. |
@@ -219,8 +236,19 @@ OpenMonitor/
 - **Process tab:** columns PID / NAME / STATE / CPU% / RSS / THREADS / UID,
   sortable by CPU% or RSS (default), top-N (~50) with scroll. An info line
   states the visibility scope (§7.4) on devices where it applies.
-- **Settings overlay (⚙):** refresh interval, show/hide loopback, accent color.
+- **Settings overlay (⚙):** refresh interval, show/hide loopback, accent color,
+  notification thresholds, capture/log actions (2026-12-20).
   v1: in-memory only (no persistence); persistence deferred per §4.1.
+- **CPU frequency meter (2026-12-20):** per-core current MHz in the per-core
+  grid (text and/or bar), cluster min/max summary, governor name; `-` where
+  the kernel exposes nothing (common on emulators — honest, never fabricated).
+- **Notifications (2026-12-20):** in-app alert list (queued timestamped
+  events) rendered as an overlay panel; system notification delivery via pure
+  JNI (`NotificationManager`, channels, API 26+; `POST_NOTIFICATIONS` runtime
+  check on API 33+). Rules engine is pure C++: per-metric thresholds,
+  edge-triggered fire/clear, per-rule cooldown. v1 limitation (documented in
+  UI): no background monitoring — the process must be alive (no foreground
+  service in v1).
 - **About:** app version (build-stamped `openmonitor_version.h` via
   `configure_file`), "GPL-3.0-only", source URL, build NDK/commit info.
 
@@ -241,6 +269,7 @@ OpenMonitor/
 | TCP overview | `/proc/net/tcp` | established-connection count (best-effort) |
 | Processes | `/proc/<pid>/{stat,comm,cmdline,status}` | pid, state, utime/stime deltas → CPU%, threads, uid, name |
 | Uptime | `/proc/uptime` | |
+| GPU/NPU (foundation) | `/sys/class/devfreq/*` (cur_freq, available_frequencies, load where readable) + vendor paths (Adreno `/sys/class/kgsl/kgsl/...`, Mali `/sys/devices/platform/*mali*`) | Best-effort only, OEM-specific; readability varies — probe-driven; missing = honest empty state (§2). NPU compute stats have no public interface. |
 
 **Rule:** every reader returns `optional`/error-typed results. A missing node
 hides that metric; it never crashes or blocks other tabs.
@@ -275,8 +304,9 @@ Consequences for the spec:
   (all GPL-3.0-compatible in the one-way direction). Vendored, pinned commits
   under `third_party/`, license texts shipped. No proprietary blobs, ever —
   this also keeps F-Droid eligibility clean.
-- **Permissions:** zero `uses-permission` entries in the manifest. CI grep-asserts
-  this on every build.
+- **Permissions:** exactly one `uses-permission` entry is allowed —
+  `POST_NOTIFICATIONS` (2026-12-20 exception, §1 principle 3). CI asserts the
+  manifest contains no other permissions on every build.
 - **Commit hygiene (user rule, permanent):** no deanonymizing information in
   repo content or git history — no real names or personal emails (commits use
   a neutral project identity), no home-network IPs/hostnames/internal paths,
@@ -392,6 +422,10 @@ M0 probe (`docs/DEVICES.md`).
 Definition of done for v1.0: M0–M5 complete, QA log green on all three targets,
 license/permission invariants asserted by CI.
 
+**Post-M5 additions (2026-12-20, user):** CPU frequency meter, notification
+system, GPU/NPU tab foundation — tracked as issues, landing in 0.4.x with the
+same gates (host tests → emulator → devices).
+
 ## 13. Open questions (answer before/at M0)
 
 1. **Name:** keep *OpenMonitor* as the app name, or something shorter for the
@@ -420,7 +454,8 @@ license/permission invariants asserted by CI.
     package="org.openmonitor"
     android:versionCode="1" android:versionName="0.0.1">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37"/>
-  <!-- NOTE: zero uses-permission entries, asserted in CI -->
+  <!-- NOTE: only POST_NOTIFICATIONS is permitted as uses-permission (§1, §8);
+       CI asserts no others -->
   <application android:label="OpenMonitor"
                android:icon="@mipmap/ic_launcher"
                android:allowBackup="true">
