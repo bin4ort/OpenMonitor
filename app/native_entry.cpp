@@ -32,6 +32,7 @@
 #include "imgui_impl_opengl3.h"
 
 #include "app/battery_source.h"
+#include "app/notification_delivery.h"
 #include "app/sampler_hooks.h"
 #include "ui/ui.h"
 
@@ -172,6 +173,14 @@ void Init(android_app* app) {
     // NativeActivity (the library load is a native dlopen, so JNI_OnLoad
     // never runs; see app/battery_source.h). Null-safe inside.
     om::app::InitBattery(app->activity);
+
+    // Notifications (issue #21): hand the sanctioned JNI route to the
+    // notification delivery — ANativeActivity::vm + the Activity (which is
+    // a Context). Null-safe inside. Rules ship disabled until the user opts
+    // in via settings; the evaluation trigger and the in-app alert center
+    // land with the settings workstream (follow-up issue).
+    om::app::SetNotificationJavaVM(app->activity->vm);
+    om::app::SetNotificationContext(app->activity->clazz);
 
     g_initialized = true;
     __android_log_print(ANDROID_LOG_INFO, kLogTag, "initialized (ui_scale=%.2f)", ui_scale);

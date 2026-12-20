@@ -113,7 +113,7 @@ jobs:
           scripts/package_apk.sh --universal
           # An empty OM_KEYSTORE_ALIAS falls back to the androiddebugkey default.
 
-      - name: Verify universal APK (dex stub, badging, zero permissions, 16 KB alignment)
+      - name: Verify universal APK (dex stub, badging, permissions invariant, 16 KB alignment)
         run: |
           set -eu
           BT="$HOME/.cache/om-android/build-tools"
@@ -126,9 +126,14 @@ jobs:
           echo "$BADGING" | grep -q "package: name='org.openmonitor'"
           echo "$BADGING" | grep -q "sdkVersion:'26'"
           echo "$BADGING" | grep -q "targetSdkVersion:'37'"
-          # Zero runtime permissions is a hard project invariant (SPEC.md section 1/§8).
-          if echo "$BADGING" | grep -q 'uses-permission'; then
-            echo "::error::unexpected uses-permission in release APK"
+          # Permissions invariant (SPEC.md section 1/§8): exactly one
+          # uses-permission entry, and it is POST_NOTIFICATIONS (alert
+          # delivery, 2026-12-20). Anything else fails the build.
+          PERM_LINES="$(echo "$BADGING" | grep 'uses-permission' || true)"
+          PERM_COUNT="$(printf '%s' "$PERM_LINES" | grep -c . || true)"
+          PERM_OTHER="$(printf '%s' "$PERM_LINES" | grep -v 'POST_NOTIFICATIONS' || true)"
+          if [ "$PERM_COUNT" -ne 1 ] || [ -n "$PERM_OTHER" ]; then
+            echo "::error::permissions invariant violated in release APK: want exactly one uses-permission (POST_NOTIFICATIONS), found $PERM_COUNT"
             exit 1
           fi
           # Final SIGNED apk must pass zipalign -c 16 and keep 16 KB .so pages.

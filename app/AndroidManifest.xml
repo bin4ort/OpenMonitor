@@ -4,7 +4,10 @@
     android:versionCode="3"
     android:versionName="0.3.0">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37"/>
-  <!-- NOTE: zero uses-permission entries — asserted in CI (SPEC.md section 8). -->
+  <!-- NOTE: POST_NOTIFICATIONS is the ONLY permitted uses-permission entry
+       (alert delivery, 2026-12-20; SPEC.md sections 1 and 8). CI asserts the
+       manifest contains no other permissions. -->
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <application android:label="@string/app_name" android:allowBackup="true">
     <activity android:name="android.app.NativeActivity"
               android:exported="true"
