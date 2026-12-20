@@ -29,6 +29,21 @@
 
 namespace om::ui {
 
+// Per-cluster frequency summary (additive 2026-12-20, SPEC §6 frequency
+// meter): one row per cpufreq policy = one hardware cluster (cores that
+// always share a frequency). Sentinel convention as everywhere: <0 floats /
+// empty string_views / empty spans = unavailable; never fabricated (SPEC §7).
+struct CpuClusterFreq {
+    std::string_view policy;          // e.g. "policy0"; empty = unknown
+    std::span<const int> cpus;        // member core ids (sorted); empty = unknown
+    float cur_mhz = -1.0f;            // <0 = unavailable
+    float scaling_min_mhz = -1.0f;    // <0 = unavailable (configured floor)
+    float scaling_max_mhz = -1.0f;    // <0 = unavailable (configured ceiling)
+    float cpuinfo_min_mhz = -1.0f;    // <0 = unavailable (hardware floor)
+    float cpuinfo_max_mhz = -1.0f;    // <0 = unavailable (hardware ceiling)
+    std::string_view governor;        // empty = unavailable
+};
+
 struct CpuSample {
     float total_percent = 0.0f;              // 0..100 across all cores
     std::span<const float> per_core_percent; // CoreCount() entries, current
@@ -38,6 +53,12 @@ struct CpuSample {
     float max_freq_mhz = -1.0f;              // <0 = unavailable
     float max_temp_c = -1.0f;                // <0 = unavailable
     std::string_view governor;               // empty = unavailable
+    // --- frequency detail (additive 2026-12-20, SPEC §6 frequency meter) ---
+    std::span<const float> per_core_freq_mhz; // CoreCount() entries aligned
+                                              // to per_core_percent; <0 =
+                                              // unavailable per core
+    std::span<const CpuClusterFreq> clusters; // cluster summary rows (empty =
+                                              // no cpufreq data available)
 };
 
 struct MemSample {
