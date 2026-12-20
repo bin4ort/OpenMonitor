@@ -206,24 +206,28 @@ GpuNpuScan read_gpu_npu(const ProcfsRoot& root) noexcept {
     // Record mali presence always; harvest devfreq children ONLY when the
     // class scan exposed no GPU device — otherwise the same device (the class
     // entry is a symlink to the platform devfreq dir) would be double-counted.
+    // Scan both /sys/devices/platform/*mali* and the common ARM nesting
+    // /sys/devices/platform/soc/*mali* (most kernels put Mali under soc).
     const bool class_has_gpu = std::any_of(
         scan.entries.begin(), scan.entries.end(), [](const DevfreqEntry& e) {
             return e.klass == DevfreqClass::Gpu;
         });
     const std::string platform_base = root.sys_path("devices/platform");
-    for (const std::string& plat : internal::list_dir(platform_base)) {
-        if (!contains_ci(plat, "mali")) continue;
-        scan.vendor.mali_present = true;
-        if (class_has_gpu) continue;
-        const std::string plat_dir = platform_base + "/" + plat;
-        const std::string mali_devfreq = plat_dir + "/devfreq";
-        if (!internal::path_is_dir(mali_devfreq)) continue;
-        for (const std::string& child : internal::list_dir(mali_devfreq)) {
-            const std::string child_dir = mali_devfreq + "/" + child;
-            if (!internal::path_is_dir(child_dir)) continue;
-            // Prefix with the platform device so the row is self-describing.
-            scan.entries.push_back(read_devfreq_device(
-                child_dir, plat + ":" + child, DevfreqClass::Gpu));
+    for (const std::string& base : {platform_base, platform_base + "/soc"}) {
+        for (const std::string& plat : internal::list_dir(base)) {
+            if (!contains_ci(plat, "mali")) continue;
+            scan.vendor.mali_present = true;
+            if (class_has_gpu) continue;
+            const std::string plat_dir = base + "/" + plat;
+            const std::string mali_devfreq = plat_dir + "/devfreq";
+            if (!internal::path_is_dir(mali_devfreq)) continue;
+            for (const std::string& child : internal::list_dir(mali_devfreq)) {
+                const std::string child_dir = mali_devfreq + "/" + child;
+                if (!internal::path_is_dir(child_dir)) continue;
+                // Prefix with the platform device so the row is self-describing.
+                scan.entries.push_back(read_devfreq_device(
+                    child_dir, plat + ":" + child, DevfreqClass::Gpu));
+            }
         }
     }
 

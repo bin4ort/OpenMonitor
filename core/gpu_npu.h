@@ -24,7 +24,8 @@
 //     proc entries of other UIDs may be EPERM for an unprivileged app (SPEC
 //     §7: degrade, never crash).
 //
-//   * /sys/devices/platform/*mali* — ARM Mali GPU platform devices, scanned
+//   * /sys/devices/platform/*mali* and the common ARM nesting
+//     /sys/devices/platform/soc/*mali* — Mali GPU platform devices, scanned
 //     as a fallback when the devfreq class does not expose the GPU (their
 //     devfreq child, when present, yields the same node family).
 //
