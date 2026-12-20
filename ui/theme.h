@@ -33,6 +33,7 @@ struct ThemeColors {
     ImVec4 mem;
     ImVec4 net;
     ImVec4 proc;
+    ImVec4 batt; // battery tab accent (issue #16)
     ImVec4 ok;   // load thresholds (0..100 percent)
     ImVec4 warn;
     ImVec4 crit;

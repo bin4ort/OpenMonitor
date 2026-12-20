@@ -31,6 +31,7 @@
 #include "imgui_impl_android.h"
 #include "imgui_impl_opengl3.h"
 
+#include "app/battery_source.h"
 #include "app/sampler_hooks.h"
 #include "ui/ui.h"
 
@@ -165,6 +166,12 @@ void Init(android_app* app) {
     const float ui_scale = ComputeUiScale(app);
     om::ui::OmUiInit(g_ui, ui_scale);
     g_ui.bottom_inset_px = ComputeBottomInsetPx(app);
+
+    // Battery tab (issue #16): hand the framework-provided ANativeActivity
+    // to the battery wiring — its `vm` is the sanctioned JNI route on
+    // NativeActivity (the library load is a native dlopen, so JNI_OnLoad
+    // never runs; see app/battery_source.h). Null-safe inside.
+    om::app::InitBattery(app->activity);
 
     g_initialized = true;
     __android_log_print(ANDROID_LOG_INFO, kLogTag, "initialized (ui_scale=%.2f)", ui_scale);
