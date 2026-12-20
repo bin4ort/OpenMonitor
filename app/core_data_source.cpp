@@ -16,6 +16,13 @@
 #include <cstddef>
 #include <utility>
 
+#if defined(__ANDROID__)
+// Issue #8 diagnostics (feat/cpu-diag): this TU is textually included by the
+// host test suite, so every Android log call stays behind __ANDROID__.
+#include <android/log.h>
+constexpr const char* kDiagTag = "OpenMonitor";
+#endif
+
 namespace om::app {
 
 namespace {
@@ -143,15 +150,32 @@ void CoreDataSource::Update(float dt_seconds) {
 
 om::ui::CpuSample CoreDataSource::GetCpu() {
   const std::shared_ptr<const Published> view = CurrentView();
+  om::ui::CpuSample s;
   if (!view) {
     // No publication yet: everything unavailable (SPEC §7 — never fabricate;
     // note the struct defaults are 0, which would render as a fake "0%").
-    om::ui::CpuSample s;
     s.total_percent = -1.0f;
     s.load_1 = s.load_5 = s.load_15 = -1.0f;
-    return s;
+  } else {
+    s = view->cpu;
   }
-  return view->cpu;
+#if defined(__ANDROID__)
+  // Issue #8 diagnostics: what the render thread actually receives. The
+  // render loop calls this every frame, so log only on change.
+  static thread_local float last_total = -12345.0f;
+  static thread_local std::size_t last_cores = static_cast<std::size_t>(-1);
+  if (s.total_percent != last_total ||
+      s.per_core_percent.size() != last_cores) {
+    last_total = s.total_percent;
+    last_cores = s.per_core_percent.size();
+    __android_log_print(
+        ANDROID_LOG_WARN, kDiagTag,
+        "diag: GetCpu: view=%s total_percent=%.2f per_core=%zu load_1=%.2f",
+        view ? "published" : "none", s.total_percent,
+        s.per_core_percent.size(), s.load_1);
+  }
+#endif
+  return s;
 }
 
 om::ui::MemSample CoreDataSource::GetMem() {
@@ -225,6 +249,14 @@ void CoreDataSource::EnsureStarted() {
   std::lock_guard<std::mutex> lk(run_mutex_);
   if (started_ || stopping_) return;
   started_ = true;
+#if defined(__ANDROID__)
+  __android_log_print(
+      ANDROID_LOG_WARN, kDiagTag,
+      "diag: sampler thread starting: proc=%s sys=%s interval_ms=%d gen=%llu",
+      root_.proc.c_str(), root_.sys.c_str(),
+      refresh_interval_ms_.load(std::memory_order_relaxed),
+      static_cast<unsigned long long>(instance_gen_));
+#endif
   thread_ = std::thread([this] { Run(); });
 }
 
@@ -362,6 +394,19 @@ void CoreDataSource::TickOnce(double elapsed_s) {
     MapNet(*pub, elapsed_s);
     MapProcs(*pub, elapsed_s);
     LinearizeHistories(*pub);
+
+#if defined(__ANDROID__)
+    // Issue #8 diagnostics: one line per sampling cycle — what the CPU
+    // branch of this tick produced (core_count / total) and how much other
+    // data rode along in the same publication.
+    __android_log_print(
+        ANDROID_LOG_WARN, kDiagTag,
+        "diag: tick seq=%llu elapsed=%.3f core_count=%d total_pct=%.2f "
+        "load1=%.2f procs=%zu mem_total_mib=%.0f hist=%zu",
+        static_cast<unsigned long long>(pub->sequence), elapsed_s,
+        pub->core_count, pub->cpu.total_percent, pub->cpu.load_1,
+        pub->processes.size(), pub->mem.total_mib, pub->cpu_total_hist.size());
+#endif
 
     out = std::move(pub);
   }
