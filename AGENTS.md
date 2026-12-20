@@ -13,7 +13,9 @@ change.
   minSdk 26 / targetSdk 37.
 - State: v0.3.0 in development. Real-data layer live (`CoreDataSource` over
   `om::Sampler`: dedicated sampler thread, lock-free publication, TSAN
-  clean). Host suite ~165 cases / ~1.17M assertions. Universal APK ~18 MB
+  clean), plus GPU/NPU foundation collectors (devfreq class + kgsl + Mali
+  fallback scan, honest empty states; headless tab tests + probe script).
+  Host suite ~187 cases / ~1.18M assertions. Universal APK ~18 MB
   (stripped, 3 ABIs).
 - Device-verification status: MEM/PROC/BATT verified on emulator; CPU grid
   headless-only (platform denial, issue #8); NET degrades (issue #2).
@@ -56,7 +58,8 @@ change.
   instrumentation before the first tag).
 - Device QA: headless emulators on vmhost — `docs/EMULATOR_ENV.md` (AVD1/
   AVD2 + coreqa fleet, tunnels 15555–15560, `vm` script, `scripts/
-  load_gen.sh` run-as load, `scripts/qa_tabs.sh`). Visual QA loop:
+  load_gen.sh` run-as load, `scripts/qa_tabs.sh`, `scripts/
+  probe_gpu_npu.sh` for GPU/NPU capability dumps). Visual QA loop:
   `adb exec-out screencap -p` + analysis per iteration.
 
 ## Environment map

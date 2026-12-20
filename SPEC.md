@@ -269,7 +269,7 @@ OpenMonitor/
 | TCP overview | `/proc/net/tcp` | established-connection count (best-effort) |
 | Processes | `/proc/<pid>/{stat,comm,cmdline,status}` | pid, state, utime/stime deltas → CPU%, threads, uid, name |
 | Uptime | `/proc/uptime` | |
-| GPU/NPU (foundation) | `/sys/class/devfreq/*` (cur_freq, available_frequencies, load where readable) + vendor paths (Adreno `/sys/class/kgsl/kgsl/...`, Mali `/sys/devices/platform/*mali*`) | Best-effort only, OEM-specific; readability varies — probe-driven; missing = honest empty state (§2). NPU compute stats have no public interface. |
+| GPU/NPU (foundation) | devfreq class `/sys/class/devfreq/*` (per device: cur_freq, min/max_freq, available_frequencies, cur_load, trans_stat, governor — each independently best-effort) + vendor paths: Adreno `/sys/class/kgsl/kgsl/{gpu_busy_percentage,gpu_frequency,proc/<pid>/mem}`; Mali fallback `/sys/devices/platform{,/soc}/*mali*/devfreq/*`, harvested only when the class shows no GPU | Name-token classification (gpu/adreno/kgsl/mali/pvr → GPU; npu/tpu → NPU; ddr/dmc/mem → DDR; cpu → CPU) is a documented heuristic. OEM-specific; readability varies — probe with `scripts/probe_gpu_npu.sh`; missing = honest empty state (§2). NPU compute stats have no public interface. |
 
 **Rule:** every reader returns `optional`/error-typed results. A missing node
 hides that metric; it never crashes or blocks other tabs.
@@ -363,6 +363,12 @@ content samples of every node in §7, plus `mount | grep proc` (hidepid check),
 `getprop ro.build.version.sdk`, thermal zone list, cpufreq policies, interface
 list. Output is appended to `docs/CAPABILITIES.md` per device. **Run on the VM
 emulator and both physical devices in M0, and re-run at every milestone gate.**
+
+`scripts/probe_gpu_npu.sh` does the same for the GPU/NPU foundation nodes:
+every `/sys/class/devfreq` entry with the collector's per-device node set, the
+Adreno kgsl vendor path (busy %, frequency, per-pid memory), and the Mali
+platform fallback dirs. Append its output to `docs/CAPABILITIES.md` alongside
+`probe.sh`.
 
 ## 11. Testing strategy
 
