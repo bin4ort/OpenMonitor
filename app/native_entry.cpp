@@ -32,6 +32,7 @@
 #include "imgui_impl_opengl3.h"
 
 #include "app/battery_source.h"
+#include "app/history_logger.h"
 #include "app/notification_delivery.h"
 #include "app/sampler_hooks.h"
 #include "ui/ui.h"
@@ -182,12 +183,18 @@ void Init(android_app* app) {
     om::app::SetNotificationJavaVM(app->activity->vm);
     om::app::SetNotificationContext(app->activity->clazz);
 
+    // 7-day history logger (issue #15): samples CPU/MEM into an app-private
+    // append-only log (hourly aggregation, 7-day retention). Idempotent;
+    // degrades silently (history off) if the log dir cannot be opened.
+    om::app::HistoryLoggerStart();
+
     g_initialized = true;
     __android_log_print(ANDROID_LOG_INFO, kLogTag, "initialized (ui_scale=%.2f)", ui_scale);
 }
 
 void Shutdown() {
     if (!g_initialized) return;
+    om::app::HistoryLoggerStop(); // joins the history sampler thread, closes the log
     om::ui::OmUiShutdown(); // ImPlot context first (needs live ImGui)
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplAndroid_Shutdown();
