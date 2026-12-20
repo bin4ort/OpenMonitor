@@ -327,7 +327,10 @@ these to settle before its final status read.
 `emulator-5558` baseline (untouched, verified read-only): same fake SIM
 (T-Mobile 310260, LOADED), `gsm voice/data home`, `wifi_on=1`, MOBILE agent
 labeled `[LTE]`, eth0 `52:54:00:12:34:56` `10.0.2.15/24`, wlan0
-`02:15:b6:00:00:00` `10.0.2.17/24`, both agents CONNECTED.
+`02:15:b6:00:00:00` `10.0.2.17/24`, both agents CONNECTED. Note: 5558's
+default MOBILE caps do **not** include `TEMPORARILY_NOT_METERED` (5554's do)
+— the two QA emulators differ in their default metered flag, so don't assume
+one emulator's baseline for the other.
 
 ## Platform pitfalls (hard-won)
 
