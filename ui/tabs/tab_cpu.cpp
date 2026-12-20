@@ -1,15 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 OpenMonitor contributors
+//
+// CPU tab (SPEC §6, user layout update 2026-12-20): headline total + dim meta
+// sub-line + ONE smaller, longer total-load window + a responsive grid of
+// small per-core history graphs (replacing the old per-core bar rows) + the
+// detail rows (governor / max freq / temp). Consumes IDataSource only.
+//
+// SPEC §7 degradation (also fixes the issue #9 leaks in this tab): every
+// formatted value checks the sentinel convention (negative / non-finite =
+// unavailable) and renders "-" instead of leaking "-1.0%" / "-1.00"; a zero
+// core count degrades the grid to a placeholder, never fabricated cells.
 #include "ui/tabs/tab_cpu.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "ui/data_source.h"
 #include "ui/tabs/tab_shell.h"
+#include "ui/widgets/core_grid.h"
 #include "ui/widgets/history_graph.h"
 
 namespace om::ui {
@@ -29,60 +42,82 @@ void DetailRow(std::string_view label, std::string_view value, const ThemeColors
     ImGui::PopStyleColor();
 }
 
-// Per-core load bars in a grid (btop-like), colored by load threshold.
-// Row layout: "C0 [bar] 33%" — core index label, one bar, one percentage.
-// ProgressBar's built-in overlay is suppressed with an empty-string overlay:
-// passing nullptr makes ImGui append its own default "NN%" right after the
-// fill, which duplicated the value next to ours (the duplicated-labels fix).
-void DrawPerCoreBars(const CpuSample& cpu, const ThemeColors& colors, int per_row) {
-    const int cores = static_cast<int>(cpu.per_core_percent.size());
-    if (cores <= 0) return;
-    const float avail_w = ImGui::GetContentRegionAvail().x;
-    const float cell_w = (avail_w / static_cast<float>(per_row)) - ImGui::GetStyle().ItemSpacing.x;
-    // Fixed-width slots so the columns line up: widest core label + "100%".
-    char widest[8];
-    std::snprintf(widest, sizeof(widest), "C%d", cores - 1);
-    const float label_w = ImGui::CalcTextSize(widest).x;
-    const float pct_w = ImGui::CalcTextSize("100%").x;
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const float bar_w = std::max(24.0f, cell_w - label_w - pct_w - 2.0f * spacing);
-    for (int c = 0; c < cores; ++c) {
-        if (c > 0) {
-            if (c % per_row == 0) ImGui::NewLine();
-            else ImGui::SameLine();
-        }
-        ImGui::PushID(c);
-        char label[8];
-        std::snprintf(label, sizeof(label), "C%d", c);
-        ImGui::PushStyleColor(ImGuiCol_Text, colors.text_dim);
-        ImGui::TextUnformatted(label);
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushItemWidth(bar_w);
-        const float pct = cpu.per_core_percent[static_cast<size_t>(c)];
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, AccentForLoad(pct, colors));
-        ImGui::ProgressBar(pct / 100.0f, ImVec2(0.0f, 0.0f), ""); // no built-in overlay text
-        ImGui::PopStyleColor();
-        ImGui::PopItemWidth();
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, colors.text);
-        ImGui::Text("%3.0f%%", pct);
-        ImGui::PopStyleColor();
-        ImGui::PopID();
-    }
+// Load averages are NOT percentages (unbounded by definition), so only the
+// sentinel convention applies: negative / non-finite -> "-" (issue #9: the
+// old meta line printed "-1.00" for unavailable loads).
+void FormatLoadOrDash(char* buf, size_t buf_size, float v) {
+    if (std::isfinite(v) && v >= 0.0f) std::snprintf(buf, buf_size, "%.2f", v);
+    else std::snprintf(buf, buf_size, "-");
 }
 
-void DrawDetailsBody(const CpuSample& cpu, const ThemeColors& colors, int per_row) {
-    DrawPerCoreBars(cpu, colors, per_row);
-    ImGui::NewLine();
-    char freq_buf[24];
-    std::snprintf(freq_buf, sizeof(freq_buf), cpu.max_freq_mhz >= 0.0f ? "%.0f MHz" : "-",
-                  cpu.max_freq_mhz);
-    char temp_buf[24];
-    std::snprintf(temp_buf, sizeof(temp_buf), cpu.max_temp_c >= 0.0f ? "%.1f \xc2\xb0" "C" : "-",
-                  cpu.max_temp_c); // °C (0xB0 is in the default glyph ranges)
-    DetailRow("governor", cpu.governor.empty() ? "-" : cpu.governor, colors);
+void FormatFreqOrDash(char* buf, size_t buf_size, float mhz) {
+    if (std::isfinite(mhz) && mhz >= 0.0f) std::snprintf(buf, buf_size, "%.0f MHz", mhz);
+    else std::snprintf(buf, buf_size, "-");
+}
+
+void FormatTempOrDash(char* buf, size_t buf_size, float c) {
+    if (std::isfinite(c) && c >= 0.0f)
+        std::snprintf(buf, buf_size, "%.1f \xc2\xb0" "C", c); // °C (0xB0 is in the default glyph ranges)
+    else
+        std::snprintf(buf, buf_size, "-");
+}
+
+// Headline band (kept per user spec): big total percentage + dim meta
+// sub-line (load / cores / freq / temp).
+void DrawHeadlineBand(const CpuSample& cpu, int core_count, const ThemeColors& colors) {
+    char total_buf[48]; // worst case: %.1f of FLT_MAX + "%%" + NUL
+    if (std::isfinite(cpu.total_percent) && cpu.total_percent >= 0.0f)
+        std::snprintf(total_buf, sizeof(total_buf), "%.1f%%",
+                      std::min(cpu.total_percent, 100.0f));
+    else
+        std::snprintf(total_buf, sizeof(total_buf), "-"); // issue #9: no "-1.0%"
+
+    ImGui::PushStyleColor(ImGuiCol_Text, colors.text_bright);
+    ImGui::PushFont(nullptr, kBaseFontSize * 2.2f);
+    ImGui::TextUnformatted(total_buf);
+    ImGui::PopFont();
+    ImGui::PopStyleColor();
+
+    char load1_buf[48]; // worst case: %.2f of FLT_MAX + NUL
+    char load5_buf[48];
+    char load15_buf[48];
+    FormatLoadOrDash(load1_buf, sizeof(load1_buf), cpu.load_1);
+    FormatLoadOrDash(load5_buf, sizeof(load5_buf), cpu.load_5);
+    FormatLoadOrDash(load15_buf, sizeof(load15_buf), cpu.load_15);
+    char freq_buf[48]; // worst case: %.0f of FLT_MAX + " MHz" + NUL
+    FormatFreqOrDash(freq_buf, sizeof(freq_buf), cpu.max_freq_mhz);
+    char temp_buf[48]; // worst case: %.1f of FLT_MAX + " °C" + NUL
+    FormatTempOrDash(temp_buf, sizeof(temp_buf), cpu.max_temp_c);
+    char cores_buf[24]; // worst case: INT_MAX digits + " cores" + NUL
+    if (core_count > 0) std::snprintf(cores_buf, sizeof(cores_buf), "%d cores", core_count);
+    else std::snprintf(cores_buf, sizeof(cores_buf), "-"); // CoreCount()==0: unavailable
+
+    ImGui::PushStyleColor(ImGuiCol_Text, colors.text_dim);
+    ImGui::Text("load %s / %s / %s \xc2\xb7 %s \xc2\xb7 freq %s \xc2\xb7 temp %s", load1_buf,
+                load5_buf, load15_buf, cores_buf, freq_buf, temp_buf);
+    ImGui::PopStyleColor();
+}
+
+// Detail rows (kept per user spec): governor / max freq / temp. `inline_row`
+// chains the three groups onto ONE line (landscape wide strip); otherwise
+// they stack (portrait bottom block).
+void DrawDetailRows(const CpuSample& cpu, const ThemeColors& colors, bool inline_row) {
+    char freq_buf[48]; // worst case: %.0f of FLT_MAX + " MHz" + NUL
+    FormatFreqOrDash(freq_buf, sizeof(freq_buf), cpu.max_freq_mhz);
+    char temp_buf[48]; // worst case: %.1f of FLT_MAX + " °C" + NUL
+    FormatTempOrDash(temp_buf, sizeof(temp_buf), cpu.max_temp_c);
+    const std::string_view governor = cpu.governor.empty() ? "-" : cpu.governor;
+    if (!inline_row) {
+        DetailRow("governor", governor, colors);
+        DetailRow("max freq", freq_buf, colors);
+        DetailRow("temp", temp_buf, colors);
+        return;
+    }
+    // Inline: label/value groups separated by the normal item spacing.
+    DetailRow("governor", governor, colors);
+    ImGui::SameLine();
     DetailRow("max freq", freq_buf, colors);
+    ImGui::SameLine();
     DetailRow("temp", temp_buf, colors);
 }
 
@@ -90,84 +125,57 @@ void DrawDetailsBody(const CpuSample& cpu, const ThemeColors& colors, int per_ro
 
 void DrawCpuTab(IDataSource& data, const ThemeColors& colors) {
     const CpuSample cpu = data.GetCpu();
+    const int cores = data.CoreCount();
     const bool landscape = IsLandscape();
 
-    // Headline (SPEC §6 top band): big total, dim meta line. Unavailable
-    // values render as "-" (SPEC §7 degradation).
-    char freq_buf[24];
-    std::snprintf(freq_buf, sizeof(freq_buf), cpu.max_freq_mhz >= 0.0f ? "%.0f MHz" : "-",
-                  cpu.max_freq_mhz);
-    char temp_buf[24];
-    std::snprintf(temp_buf, sizeof(temp_buf), cpu.max_temp_c >= 0.0f ? "%.1f \xc2\xb0" "C" : "-",
-                  cpu.max_temp_c);
+    // Per-core history views, collected once per frame (the grid widget
+    // consumes the spans within this frame; the data source keeps them alive
+    // per the IDataSource contract).
+    std::vector<std::span<const float>> core_histories;
+    core_histories.reserve(cores > 0 ? static_cast<size_t>(cores) : 0);
+    for (int c = 0; c < cores; ++c) core_histories.push_back(data.CpuCoreHistory(c));
 
-    ImGui::PushStyleColor(ImGuiCol_Text, colors.text_bright);
-    ImGui::PushFont(nullptr, kBaseFontSize * 2.2f);
-    ImGui::Text("%.1f%%", cpu.total_percent);
-    ImGui::PopFont();
-    ImGui::PopStyleColor();
-    ImGui::PushStyleColor(ImGuiCol_Text, colors.text_dim);
-    ImGui::Text("load %.2f / %.2f / %.2f \xc2\xb7 %d cores \xc2\xb7 freq %s \xc2\xb7 temp %s",
-                cpu.load_1, cpu.load_5, cpu.load_15, data.CoreCount(), freq_buf, temp_buf);
-    ImGui::PopStyleColor();
+    widgets::CoreGridConfig grid_cfg{
+        .core_count = cores,
+        .core_histories = core_histories,
+        .current_percent = cpu.per_core_percent,
+        .colors = &colors,
+    };
 
-    // Middle band: total history (filled) + per-core lines (thin, dimmed).
-    std::vector<widgets::GraphSeries> series;
-    series.reserve(static_cast<size_t>(data.CoreCount()) + 1);
+    // Total-load series: the aggregate only. Per-core traces moved out of
+    // this graph into the grid (user spec: cores are no longer overlaid on
+    // the main load / listed as separate rows below it).
+    std::vector<widgets::GraphSeries> total_series;
     const std::span<const float> total_hist = data.CpuTotalHistory();
-    series.push_back(widgets::GraphSeries{.label = "CPU",
-                                          .samples = total_hist.data(),
-                                          .count = static_cast<int>(total_hist.size()),
-                                          .color = colors.cpu,
-                                          .filled = true,
-                                          .line_weight = 2.0f});
-    std::vector<std::string> core_labels;
-    core_labels.reserve(static_cast<size_t>(data.CoreCount()));
-    for (int c = 0; c < data.CoreCount(); ++c) {
-        core_labels.push_back("C" + std::to_string(c));
-        const std::span<const float> hist = data.CpuCoreHistory(c);
-        series.push_back(widgets::GraphSeries{
-            .label = core_labels.back(),
-            .samples = hist.data(),
-            .count = static_cast<int>(hist.size()),
-            .color = ImVec4(colors.cpu.x, colors.cpu.y, colors.cpu.z, 0.45f),
-            .filled = false,
-            .line_weight = 1.0f});
-    }
+    total_series.push_back(widgets::GraphSeries{.label = "CPU",
+                                                .samples = total_hist.data(),
+                                                .count = static_cast<int>(total_hist.size()),
+                                                .color = colors.cpu,
+                                                .filled = true,
+                                                .line_weight = 2.0f});
 
-    // Layout: portrait stacks graph over details; landscape puts them side by
-    // side (SPEC §6).
+    DrawHeadlineBand(cpu, cores, colors);
+
     const ImVec2 rest = ImGui::GetContentRegionAvail();
-    if (landscape) {
-        const float graph_w = rest.x * 0.62f - ImGui::GetStyle().ItemSpacing.x;
-        ImGui::BeginChild("##cpu_graph", ImVec2(graph_w, rest.y));
-        widgets::DrawHistoryGraph("##cpu_history", series, {.y_unit = "%"});
-        ImGui::EndChild();
-        ImGui::SameLine();
-        ImGui::BeginChild("##cpu_details", ImVec2(0.0f, rest.y));
-        DrawDetailsBody(cpu, colors, 2);
-        ImGui::EndChild();
-    } else {
-        // Details height adapts to the core count: one bar row per `per_row`
-        // cores, plus the separator and the 3 detail rows (governor / max
-        // freq / temp). NewLine() after a populated line still consumes one
-        // text line, so count FOUR line-heights after the bars — counting
-        // three under-provisioned the child and clipped the temp row (the
-        // nav-bar inset then exposed the overflow as a scroll cutoff).
-        const int cores = data.CoreCount();
-        const int bar_rows = (cores + 4 - 1) / 4; // per_row = 4 in portrait
-        const float bar_row_h = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
-        const float line_h = ImGui::GetFontSize() + ImGui::GetStyle().ItemSpacing.y;
-        const float details_h =
-            static_cast<float>(bar_rows) * bar_row_h + 4.0f * line_h + 32.0f;
-        ImGui::BeginChild("##cpu_graph",
-                          ImVec2(rest.x, rest.y - details_h - ImGui::GetStyle().ItemSpacing.y));
-        widgets::DrawHistoryGraph("##cpu_history", series, {.y_unit = "%"});
-        ImGui::EndChild();
-        ImGui::BeginChild("##cpu_details", ImVec2(0.0f, details_h));
-        DrawDetailsBody(cpu, colors, 4);
-        ImGui::EndChild();
-    }
+    const float spacing_y = ImGui::GetStyle().ItemSpacing.y;
+    const float line_h = ImGui::GetFontSize() + spacing_y;
+    // Detail strip: three stacked rows (portrait) or one inline row
+    // (landscape wide strip).
+    const float details_h = landscape ? line_h : 3.0f * line_h;
+    // Total-load window: one smaller, longer graph (~20-25% of the remaining
+    // content height; landscape gets a slightly larger share because its
+    // grid band is wider and shorter).
+    const float total_h =
+        std::clamp(rest.y * (landscape ? 0.25f : 0.22f), 70.0f, std::max(70.0f, rest.y - details_h));
+    const float grid_h = std::max(0.0f, rest.y - total_h - details_h - 2.0f * spacing_y);
+
+    ImGui::BeginChild("##cpu_graph", ImVec2(rest.x, total_h));
+    widgets::DrawHistoryGraph("##cpu_history", total_series, {.y_unit = "%"});
+    ImGui::EndChild();
+    ImGui::BeginChild("##cpu_grid", ImVec2(rest.x, grid_h));
+    widgets::DrawCoreGrid("##core_grid", grid_cfg);
+    ImGui::EndChild();
+    DrawDetailRows(cpu, colors, landscape);
 }
 
 } // namespace om::ui
