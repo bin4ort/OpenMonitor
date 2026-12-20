@@ -160,4 +160,168 @@ running state plus its tunnel/connect line.
    "system-images;android-37.2;default;x86_64" -d pixel_6` with
    `ANDROID_AVD_HOME` pointing at the NAS folder.
 5. Extract libbsd/libmd into `~/om-libs` if the launcher reports them
-   missing; then manage via `vm om start`.
+    missing; then manage via `vm om start`.
+
+## Interactive session tooling (`scripts/emulator_session.sh`)
+
+`tunnel_emulator.sh` only opens the tunnel and connects. For the actual
+iteration loop on top of it (shell / logcat / screenshots), use
+`scripts/emulator_session.sh`: it ensures the tunnel is up (delegating to
+`tunnel_emulator.sh`) and then runs session subcommands against
+`localhost:<local-port>`. Its TARGET table mirrors `tunnel_emulator.sh` —
+keep both in sync when the fleet changes.
+
+```sh
+SSH_HOST=<vm-host> scripts/emulator_session.sh coreqa-8 status
+SSH_HOST=<vm-host> scripts/emulator_session.sh coreqa-8 shell
+SSH_HOST=<vm-host> scripts/emulator_session.sh coreqa-8 logcat
+SSH_HOST=<vm-host> scripts/emulator_session.sh coreqa-8 logcat-bg   # persistent capture
+SSH_HOST=<vm-host> scripts/emulator_session.sh coreqa-8 screencap
+SSH_HOST=<vm-host> scripts/emulator_session.sh coreqa-8 screenloop 5
+SSH_HOST=<vm-host> scripts/emulator_session.sh coreqa-8 scrcpy
+```
+
+Subcommands: `open` (idempotent tunnel + adb connect), `status`, `shell`,
+`logcat [filter...]` (foreground, tee'd to a timestamped file),
+`logcat-bg` / `logcat-stop` (detached persistent capture), `screencap
+[out.png]` (one-shot `adb exec-out screencap -p`), `screenloop [secs]` /
+`screenloop-stop` (background screenshot loop), `scrcpy`.
+
+All session artifacts land under `OM_SESSION_LOGDIR` (default
+`~/.local/state/om-sessions`) as timestamped files:
+`logcat-<TARGET>-<YYYYmmdd-HHMMSS>.log`, `shot-<TARGET>-<ts>.png`,
+`loop-<TARGET>-<ts>-NNNN.png` — nothing is lost between iterations.
+
+### Visual access: scrcpy vs screenshot loop
+
+`scrcpy` is not installed on the desktop. It rides on top of adb, so the
+existing tunnel is enough — install once, then
+`scripts/emulator_session.sh <TARGET> scrcpy` (equivalent to
+`scrcpy -s localhost:<local-port>`):
+
+```sh
+sudo apt install scrcpy   # Debian/Ubuntu
+sudo dnf install scrcpy   # Fedora
+sudo pacman -S scrcpy     # Arch
+brew install scrcpy       # macOS
+```
+
+Without scrcpy (or for scripted capture), use the screenshot fallback:
+`screenloop` writes periodic PNGs in the background (stop with
+`screenloop-stop`); `screencap` is the one-shot. Both need no extra tooling.
+
+Reminder: `adb emu` console commands do NOT work over the tunnel — run them
+on the VM host itself.
+
+## ARM64 emulation feasibility — negative result (2026-12-20)
+
+Task: build phone + tablet form-factor test environments as **arm64
+guests** on the VM host (x86_64, KVM). Investigated exhaustively; this is
+**categorically not possible** with the current Android emulator toolchain.
+Recorded so the investigation is not re-spent.
+
+### What was provisioned
+
+- `sdkmanager --install "system-images;android-37.2;default;arm64-v8a"`
+  (~1.0 GB download, ~2.7 GB unzipped).
+- Two AVDs via `avdmanager` (naming convention `<os>-<arch>-<purpose>`):
+  - `android17-arm64-qa-phone` — `pixel_6`, 1080x2400 @ 420 dpi,
+    `hw.cpu.arch=arm64`, `hw.cpu.ncore=4`.
+  - `android17-arm64-qa-tablet` — `pixel_tablet`, 2560x1600 @ 320 dpi
+    (= 800 dp smallest width, satisfies the tablet `sw>=600dp` class),
+    same CPU settings.
+
+### Result: the launcher refuses before emulation starts
+
+Every launch variant fails in ~25 ms wall time (measured via `date +%s%N`
+arithmetic; `/usr/bin/time` is absent on the host):
+
+```
+INFO         | Android emulator version 37.3.10.0 (build_id 16970787) (CL:N/A)
+INFO         | Graphics backend: gfxstream
+INFO         | Found systemPath .../system-images/android-37.2/default/arm64-v8a/
+FATAL        | Avd's CPU Architecture 'arm64' is not supported by the QEMU2
+             emulator on x86_64 host. System image must match the host
+             architecture.
+```
+
+Variants tried — all identical FATAL, 23-25 ms:
+
+| Variant | Flags | Result |
+|---|---|---|
+| TCG intent | `-no-accel -cores 8 -gpu swiftshader_indirect -no-window -no-audio -no-boot-anim` | same FATAL |
+| no GPU | `-accel off -gpu off -no-window -no-audio` | same FATAL |
+| explicit arch | `-avd-arch arm64` / `aarch64` / `arm` | same FATAL (flag exists — "use a specific target architecture" — but does not bypass the host-arch gate) |
+
+The check is compiled into the `emulator` launcher binary: no env-var or
+flag override exists (verified via `strings` on the binary and
+`emulator -help`). The error string sits next to `"CPU Architecture '%s' is
+not supported by the QEMU2 emulator, (the classic engine is deprecated!)"` —
+i.e. cross-architecture guests were a feature of the removed QEMU1 "classic"
+engine. QEMU2 on an x86_64 host runs x86/x86_64 guests only.
+
+The SDK ships `emulator/qemu/linux-x86_64/qemu-system-aarch64-headless`,
+but the launcher refuses to invoke it for an arm64 AVD on an x86 host;
+driving it manually is unsupported (Android's QEMU is a patched
+ranchu/goldfish machine and the launcher assembles the full device model —
+kernel, drives, console, GPU pipe). Not pursued, per the task rule against
+forcing unsupported configurations.
+
+### Version sweep (no escape hatch)
+
+| Channel | emulator version | arm64-on-x86 result |
+|---|---|---|
+| stable (default) | 37.3.10 (build_id 16970787) | FATAL (above) |
+| canary (`--channel=3`) | 37.4.4 (build_id 17187113) | **same FATAL, 25 ms** (probed against the stable SDK root + image; probe AVD deleted afterwards) |
+| preview | 37.1.x | not installed — same QEMU2 lineage; the gate is compiled into the launcher, so a version bump within this lineage does not change it |
+
+No older emulator is obtainable via the tooling, and none could boot an
+android-37.2 image regardless.
+
+### Consequences and cleanup
+
+- Boot-time / adb-responsiveness / screencap measurements for an arm64
+  guest are **N/A** — the guest never starts. The arm64 exemption from the
+  6-core cap (see above) is moot on this host.
+- The two AVD folders (metadata only — never booted, no disk images) were
+  removed from the NAS `VMs/` folder together with their state dirs; the
+  throwaway probe AVD and the canary SDK root were deleted after the probe.
+- The arm64 system image is **kept** in `~/android-sdk/system-images/`
+  (2.7 GB): harmless, and makes a re-probe after a future emulator update a
+  one-command affair. Remove with
+  `sdkmanager --uninstall "system-images;android-37.2;default;arm64-v8a"`.
+- Reserved port plan (intentionally **not** wired into
+  `scripts/tunnel_emulator.sh` — dead entries would mislead): phone console
+  5566 / adb 5567 -> tunnel 15561; tablet console 5568 / adb 5569 ->
+  tunnel 15562. If an arm64 host ever appears, these reservations and the
+  `vm om` env-var pattern (`OM_AVD_NAME` / `OM_EMU_PORT` / ...) extend
+  directly.
+
+### Alternatives (priority order)
+
+1. **Real ARM64 Android device** (recommended). The device QA loop already
+   exists: `adb install -r` the arm64 APK,
+   `adb shell am start -n org.openmonitor/android.app.NativeActivity`,
+   `adb exec-out screencap -p` for visual capture.
+2. **ARM64 cloud instance with KVM** (e.g. AWS Graviton, GCP T2A). The same
+   provisioning recipe as this doc yields a full-speed arm64 emulator
+   (arm64 image on arm64 host = KVM acceleration, no TCG penalty); the
+   `vm om` script pattern and the tunnel script transfer unchanged.
+3. **x86_64 fleet for functional QA + artifact-level verification for
+   arm64.** The existing six-instance fleet covers functional/visual QA;
+   the arm64 build path is verified at the artifact level (below). Runtime
+   verification on arm64 is deferred to option 1 or 2.
+
+### arm64 artifact verification (build-level, this repo)
+
+`scripts/build_android.sh arm64-v8a` + `scripts/package_apk.sh arm64-v8a`
+(NDK r30, local toolchain) produce
+`build/apk/openmonitor-debug-arm64-v8a.apk` (~5.9 MB). Verified 2026-12-20:
+
+- `lib/arm64-v8a/libopenmonitor.so` — ELF64, `Machine: AArch64`
+  (llvm-readelf); all LOAD segments 16 KB-aligned (`align=0x4000`).
+- `classes.dex` — 640-byte stub (the Android 17 native-only APK workaround).
+- `apksigner verify` — passes (V3 signature, debug cert);
+  `zipalign -c -P 16 -v 4` — "Verification successful" (`.so` at 16384).
+- Install/launch/screenshot verification on an arm64 target: **not
+  performed** — requires option 1 or 2 above.
