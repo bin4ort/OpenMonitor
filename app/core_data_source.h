@@ -84,6 +84,16 @@ struct Published {
     // Storage backing the views/spans above.
     std::string governor;
     std::vector<float> per_core;
+    // Frequency-meter storage (additive 2026-12-20, SPEC §6): per-core
+    // current MHz aligned with `per_core` (index = core position, <0 =
+    // unavailable). cpu.clusters' views point into the three cluster
+    // storages below (policy name / governor / member cores), so they stay
+    // valid exactly like the frozen views above.
+    std::vector<float> per_core_freq;
+    std::vector<std::string> cluster_policy_names;
+    std::vector<std::string> cluster_governors;
+    std::vector<std::vector<int>> cluster_cpus;
+    std::vector<om::ui::CpuClusterFreq> clusters;
     std::vector<std::string> proc_names;
     std::vector<std::string> proc_states;
     std::vector<std::string> iface_names;

@@ -4,7 +4,9 @@
 // CPU tab (SPEC §6, user layout update 2026-12-20): headline total + dim meta
 // sub-line + ONE smaller, longer total-load window + a responsive grid of
 // small per-core history graphs (replacing the old per-core bar rows) + the
-// detail rows (governor / max freq / temp). Consumes IDataSource only.
+// detail rows (governor / max freq / temp) + a frequency strip (per-core MHz
+// cells + per-cluster cpuinfo min/max summary, SPEC §6 frequency meter).
+// Consumes IDataSource only.
 //
 // SPEC §7 degradation (also fixes the issue #9 leaks in this tab): every
 // formatted value checks the sentinel convention (negative / non-finite =
@@ -60,6 +62,101 @@ void FormatTempOrDash(char* buf, size_t buf_size, float c) {
         std::snprintf(buf, buf_size, "%.1f \xc2\xb0" "C", c); // °C (0xB0 is in the default glyph ranges)
     else
         std::snprintf(buf, buf_size, "-");
+}
+
+// --- frequency meter (SPEC §6, additive 2026-12-20) -------------------------
+
+// Per-core frequency cell: "C<i> <mhz>" (MHz implied; the cluster rows spell
+// the unit out) or "C<i> -" when unavailable (SPEC §7 sentinel rule).
+void FormatCoreFreqCell(char* buf, size_t buf_size, int core, float mhz) {
+    // Worst case: "C" + INT_MAX digits + " " + %.0f of FLT_MAX + NUL.
+    if (std::isfinite(mhz) && mhz >= 0.0f)
+        std::snprintf(buf, buf_size, "C%d %.0f", core, mhz);
+    else
+        std::snprintf(buf, buf_size, "C%d -", core);
+}
+
+// Cluster summary value: "C0-C7 · 1800 MHz · 300-2900 MHz · schedutil" —
+// member cores, current frequency, hardware capability range (cpuinfo min /
+// max), governor. Every slot degrades to "-" on its own sentinel (SPEC §7);
+// built with std::string because governor strings are unbounded.
+std::string FormatClusterValue(const CpuClusterFreq& c) {
+    std::string out;
+    // Member cores: contiguous run -> "C0-C7", else comma list, else "-".
+    if (c.cpus.empty()) {
+        out += '-';
+    } else {
+        bool contiguous = true;
+        for (size_t i = 1; i < c.cpus.size(); ++i) {
+            if (c.cpus[i] != c.cpus[i - 1] + 1) {
+                contiguous = false;
+                break;
+            }
+        }
+        char run[32]; // worst case: "C" + INT_MAX digits + NUL
+        if (contiguous && c.cpus.size() > 1) {
+            std::snprintf(run, sizeof(run), "C%d-C%d", c.cpus.front(), c.cpus.back());
+            out += run;
+        } else {
+            for (size_t i = 0; i < c.cpus.size(); ++i) {
+                if (i > 0) out += ',';
+                std::snprintf(run, sizeof(run), "C%d", c.cpus[i]);
+                out += run;
+            }
+        }
+    }
+    out += " \xc2\xb7 ";
+    char freq_buf[64]; // worst case: %.0f of FLT_MAX + " MHz" + NUL
+    FormatFreqOrDash(freq_buf, sizeof(freq_buf), c.cur_mhz);
+    out += freq_buf;
+    out += " \xc2\xb7 ";
+    // Hardware capability range; "-" unless BOTH cpuinfo nodes are valid.
+    if (std::isfinite(c.cpuinfo_min_mhz) && c.cpuinfo_min_mhz >= 0.0f &&
+        std::isfinite(c.cpuinfo_max_mhz) && c.cpuinfo_max_mhz >= 0.0f) {
+        char range_buf[128]; // worst case: two %.0f of FLT_MAX + '-' + " MHz" + NUL
+        std::snprintf(range_buf, sizeof(range_buf), "%.0f-%.0f MHz", c.cpuinfo_min_mhz,
+                      c.cpuinfo_max_mhz);
+        out += range_buf;
+    } else {
+        out += '-';
+    }
+    out += " \xc2\xb7 ";
+    if (c.governor.empty())
+        out += '-';
+    else
+        out += c.governor;
+    return out;
+}
+
+// Wrapped per-core frequency lines for the strip: plain-text cells joined by
+// " · ", wrapped at `avail_w` px using exact glyph metrics (ImGui::Text does
+// not wrap). Empty when there are no cores / no width.
+std::vector<std::string> BuildFreqLines(const CpuSample& cpu, int core_count,
+                                        float avail_w) {
+    std::vector<std::string> lines;
+    if (core_count <= 0 || avail_w <= 0.0f) return lines;
+    const std::span<const float> freqs = cpu.per_core_freq_mhz;
+    std::string line;
+    char cell[64]; // worst case as FormatCoreFreqCell
+    for (int i = 0; i < core_count; ++i) {
+        FormatCoreFreqCell(cell, sizeof(cell), i,
+                           freqs.size() > static_cast<size_t>(i)
+                               ? freqs[static_cast<size_t>(i)]
+                               : -1.0f);
+        if (line.empty()) {
+            line = cell;
+            continue;
+        }
+        const std::string candidate = line + " \xc2\xb7 " + cell;
+        if (ImGui::CalcTextSize(candidate.c_str()).x > avail_w) {
+            lines.push_back(std::move(line));
+            line = cell;
+        } else {
+            line = std::move(candidate);
+        }
+    }
+    if (!line.empty()) lines.push_back(std::move(line));
+    return lines;
 }
 
 // Headline band (kept per user spec): big total percentage + dim meta
@@ -159,6 +256,17 @@ void DrawCpuTab(IDataSource& data, const ThemeColors& colors) {
     const ImVec2 rest = ImGui::GetContentRegionAvail();
     const float spacing_y = ImGui::GetStyle().ItemSpacing.y;
     const float line_h = ImGui::GetFontSize() + spacing_y;
+    // Frequency strip (SPEC §6, additive 2026-12-20): wrapped per-core MHz
+    // cells + one summary row per cpufreq cluster, in a thin band between
+    // the grid and the detail rows. Zero-height when there are no cores;
+    // unavailable cores/clusters render "-" (never fabricated, SPEC §7).
+    const float pad_x = ImGui::GetStyle().WindowPadding.x;
+    const float pad_y = ImGui::GetStyle().WindowPadding.y;
+    const std::vector<std::string> freq_lines =
+        BuildFreqLines(cpu, cores, std::max(0.0f, rest.x - 2.0f * pad_x));
+    const float strip_h = freq_lines.empty()
+                              ? 0.0f
+                              : static_cast<float>(freq_lines.size()) * line_h + 2.0f * pad_y;
     // Detail strip: three stacked rows (portrait) or one inline row
     // (landscape wide strip).
     const float details_h = landscape ? line_h : 3.0f * line_h;
@@ -166,8 +274,10 @@ void DrawCpuTab(IDataSource& data, const ThemeColors& colors) {
     // content height; landscape gets a slightly larger share because its
     // grid band is wider and shorter).
     const float total_h =
-        std::clamp(rest.y * (landscape ? 0.25f : 0.22f), 70.0f, std::max(70.0f, rest.y - details_h));
-    const float grid_h = std::max(0.0f, rest.y - total_h - details_h - 2.0f * spacing_y);
+        std::clamp(rest.y * (landscape ? 0.25f : 0.22f), 70.0f,
+                   std::max(70.0f, rest.y - details_h - strip_h));
+    const float grid_h =
+        std::max(0.0f, rest.y - total_h - strip_h - details_h - 3.0f * spacing_y);
 
     ImGui::BeginChild("##cpu_graph", ImVec2(rest.x, total_h));
     widgets::DrawHistoryGraph("##cpu_history", total_series, {.y_unit = "%"});
@@ -175,6 +285,19 @@ void DrawCpuTab(IDataSource& data, const ThemeColors& colors) {
     ImGui::BeginChild("##cpu_grid", ImVec2(rest.x, grid_h));
     widgets::DrawCoreGrid("##core_grid", grid_cfg);
     ImGui::EndChild();
+    if (strip_h > 0.0f) {
+        ImGui::BeginChild("##cpu_freq", ImVec2(rest.x, strip_h));
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.text_dim);
+        for (const std::string& line : freq_lines)
+            ImGui::TextUnformatted(line.data(), line.data() + line.size());
+        ImGui::PopStyleColor();
+        for (const CpuClusterFreq& cluster : cpu.clusters) {
+            const std::string_view policy =
+                cluster.policy.empty() ? std::string_view("-") : cluster.policy;
+            DetailRow(policy, FormatClusterValue(cluster), colors);
+        }
+        ImGui::EndChild();
+    }
     DrawDetailRows(cpu, colors, landscape);
 }
 

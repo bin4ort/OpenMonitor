@@ -16,6 +16,8 @@
 #include <cstddef>
 #include <utility>
 
+#include "core/cpufreq.h"
+
 #if defined(__ANDROID__)
 // Issue #8 diagnostics (feat/cpu-diag): this TU is textually included by the
 // host test suite, so every Android log call stays behind __ANDROID__.
@@ -534,6 +536,53 @@ void CoreDataSource::MapCpu(Published& pub, const om::Snapshot& snap) const {
     }
   }
   pub.cpu.governor = pub.governor;  // string_view into this publication
+
+  // --- frequency detail (additive 2026-12-20, SPEC §6 frequency meter) -----
+  // Reads the cpufreq sysfs tree directly (root_ is injectable): per-core
+  // current MHz plus per-cluster summaries (cpuinfo min/max, governor). No
+  // tree (or a restricted one — common on emulators) => all sentinels (-1 /
+  // empty), never fabricated (SPEC §7). Core-order convention: per_core
+  // position i <-> sysfs core id i (/proc/stat lists cpu lines in ascending
+  // core-id order, the same numbering as the sysfs cpuN dirs); a core with
+  // no cpufreq dir keeps the -1 sentinel.
+  const om::cpufreq::Snapshot freq = om::cpufreq::read_snapshot(root_);
+
+  pub.per_core_freq.assign(
+      static_cast<size_t>(std::max(0, pub.core_count)), -1.0f);
+  for (const om::cpufreq::CoreFreq& f : freq.cores) {
+    if (f.core_id >= 0 && f.core_id < pub.core_count) {
+      pub.per_core_freq[static_cast<size_t>(f.core_id)] = f.cur_mhz;
+    }
+  }
+  pub.cpu.per_core_freq_mhz = std::span<const float>(pub.per_core_freq);
+
+  // Cluster rows: fill the three storages FIRST (views must point into
+  // final locations — no dangling SSO strings across vector reallocation),
+  // then build the view rows.
+  pub.cluster_policy_names.clear();
+  pub.cluster_governors.clear();
+  pub.cluster_cpus.clear();
+  pub.clusters.clear();
+  for (const om::cpufreq::ClusterFreq& c : freq.clusters) {
+    pub.cluster_policy_names.push_back(c.policy);
+    pub.cluster_governors.push_back(c.governor);
+    pub.cluster_cpus.push_back(c.cpus);
+  }
+  pub.clusters.reserve(pub.cluster_policy_names.size());
+  for (size_t i = 0; i < pub.cluster_policy_names.size(); ++i) {
+    const om::cpufreq::ClusterFreq& c = freq.clusters[i];
+    om::ui::CpuClusterFreq row;
+    row.policy = pub.cluster_policy_names[i];
+    row.cpus = pub.cluster_cpus[i];
+    row.cur_mhz = c.cur_mhz;
+    row.scaling_min_mhz = c.scaling_min_mhz;
+    row.scaling_max_mhz = c.scaling_max_mhz;
+    row.cpuinfo_min_mhz = c.cpuinfo_min_mhz;
+    row.cpuinfo_max_mhz = c.cpuinfo_max_mhz;
+    row.governor = pub.cluster_governors[i];
+    pub.clusters.push_back(row);
+  }
+  pub.cpu.clusters = std::span<const om::ui::CpuClusterFreq>(pub.clusters);
 }
 
 void CoreDataSource::MapMem(Published& pub, const om::Snapshot& snap) const {
