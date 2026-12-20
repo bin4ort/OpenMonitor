@@ -9,8 +9,8 @@ targetSdk 37 / Android 17).
 the portable POSIX collectors: dedicated sampler thread, lock-free snapshot
 publication, TSAN-clean). Tabs:
 
-- **CPU** — total + per-core load, load averages, freq/temp (best-effort).
-  A per-core sparkline grid redesign is in progress.
+- **CPU** — smaller total-load window + a responsive per-core sparkline grid,
+  load averages, freq/temp (best-effort).
 - **MEM** — RAM/swap (zram-aware), top-consumers table.
 - **NET** — implemented; on Android 8+ an unprivileged app cannot read
   `/proc/net/*` (SELinux), so it degrades to `-` until the data-source
