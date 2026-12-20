@@ -5,6 +5,7 @@
 #include "ui/icons/icon_font_data.h"
 #include "ui/tabs/tab_battery.h"
 #include "ui/tabs/tab_cpu.h"
+#include "ui/tabs/tab_hist.h"
 #include "ui/tabs/tab_mem.h"
 #include "ui/tabs/tab_net.h"
 #include "ui/tabs/tab_proc.h"
@@ -19,6 +20,7 @@ const char* TabLabel(Tab tab) {
         case Tab::Net: return "NET";
         case Tab::Proc: return "PROC";
         case Tab::Batt: return "BATT";
+        case Tab::Hist: return "HIST";
         case Tab::COUNT: break;
     }
     return "";
@@ -31,6 +33,7 @@ ImVec4 TabAccent(Tab tab, const ThemeColors& colors) {
         case Tab::Net: return colors.net;
         case Tab::Proc: return colors.proc;
         case Tab::Batt: return colors.batt;
+        case Tab::Hist: return colors.accent; // no dedicated token: chrome accent
         case Tab::COUNT: break;
     }
     return colors.accent;
@@ -136,6 +139,15 @@ void DrawTabContent(TabShellState& state, UiContext& ctx) {
                 ImGui::TextUnformatted("battery source unavailable");
                 ImGui::PopStyleColor();
             }
+            break;
+        }
+        case Tab::Hist: {
+            // History data is deliberately NOT part of IDataSource (issue
+            // #15): the app shell loads hourly buckets from the on-device
+            // history log and publishes them via SetActiveHistView(); with
+            // none published the tab renders its own empty state.
+            const HistView* hist = ActiveHistView();
+            DrawHistTab(hist != nullptr ? *hist : HistView{}, ctx.colors);
             break;
         }
         case Tab::COUNT:
