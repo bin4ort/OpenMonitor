@@ -12,6 +12,23 @@ disk on the shared NAS Speed array per the user rule (all VM disks live on
 Provisioned: 2026-12-19. Verified: emulator boots, `adb` reachable from the
 desktop over an ssh tunnel.
 
+## VM naming
+
+Permanent user rule: VMs are named after the **OS / hardware / purpose**, never
+after the project that happens to consume them. Example: a Windows 11 VM that
+exists to run Teams is named for Win11/Teams (`win11-teams`), not for whatever
+project uses it. This keeps the inventory self-describing and stable as projects
+come and go.
+
+- Shape: `<os>-<arch>-<purpose>[-<instance>]` where useful.
+- Core-count QA emulators (below): `android17-x86_64-coreqa-<N>c`
+  (OS=android17, arch=x86_64, purpose=core-count QA, N=guest cores).
+- The two original AVDs were named after the project (`openmonitor`,
+  `openmonitor-2`). Proposed purpose-based replacements — **not applied yet**,
+  they are in active use and renaming is a user/parent decision:
+  - `openmonitor`   -> `android17-x86_64-qa-1`
+  - `openmonitor-2` -> `android17-x86_64-qa-2`
+
 ## Provisioned stack (all under `$HOME` on the VM host)
 
 | Component | Version / build | Location |
@@ -46,6 +63,46 @@ binary itself resolves fully against the SDK's bundled `lib64/`.
 - Launch flags: `-no-window -no-audio -no-boot-anim -gpu swiftshader_indirect`
   (software GL; supports GLES3 as required by SPEC.md §4.2).
 
+## Core-count QA emulators (coreqa)
+
+Four headless emulators (provisioned 2026-12-20) to exercise the app's handling
+of different guest core counts (modern phones: up to 12; most 4-8). Same
+`pixel_6` profile + `android-37.2/default/x86_64` image as the primary AVD;
+AVD disks on the NAS Speed array (one folder per VM, created via the NFS mount),
+state dirs under `~/.local/state/<name>`. Managed with
+`vm coreqa <N> start|stop|status|logs` (N in 4/6/8/12); tunneled from a desktop
+with `scripts/tunnel_emulator.sh coreqa-<N>`.
+
+| cores | AVD name                    | console | adb  | local tunnel | `nproc` on device |
+|-------|-----------------------------|---------|------|--------------|-------------------|
+| 4     | `android17-x86_64-coreqa-4c`  | 5558    | 5559 | 15557        | 4  (matches)      |
+| 6     | `android17-x86_64-coreqa-6c`  | 5560    | 5561 | 15558        | 6  (matches)      |
+| 8     | `android17-x86_64-coreqa-8c`  | 5562    | 5563 | 15559        | 6  (CAPPED, see below) |
+| 12    | `android17-x86_64-coreqa-12c` | 5564    | 5565 | 15560        | 6  (CAPPED, see below) |
+
+### The emulator's hard 6-core cap (x86/x86_64)
+
+The Android emulator's x86/x86_64 glue code caps every AVD at **6 cores** —
+`external/qemu/android-qemu2-glue/main.cpp`:
+
+```c
+if ( hw -> hw_cpu_ncore > 6 ) {
+    dwarning ( "Emulator does not support more than 6 cores. "
+               "Number of cores set to 6" );
+    hw -> hw_cpu_ncore = 6;
+}
+```
+
+"No AVD ever gets more than 6 cores" for x86/x86_64 targets (the `-cores` flag
+validates 1-64, but this glue check clamps to 6; Arm64 builds are exempt, but no
+Arm64 image/host is available here). Consequence: the `coreqa-8c` and
+`coreqa-12c` instances boot and run normally but report `nproc=6`, not 8/12 —
+verified on-device (`nproc`, `grep -c '^cpu[0-9]' /proc/stat` both = 6). This is
+a fundamental emulator limitation, not a provisioning mistake; reaching 8/12
+vCPUs would need a non-emulator QEMU/KVM guest or real hardware, which is out of
+scope for this user-level emulator toolchain. The 4c/6c instances are the
+distinct core counts available here.
+
 ## Lifecycle: `vm om <subcommand>`
 
 The host's `~/.scripts/vm` libvirt domain manager was extended (backup:
@@ -72,16 +129,22 @@ emulator — which keeps any calling ssh session open forever.
 
 ## Desktop access (adb over ssh tunnel)
 
-From a desktop with `adb` installed:
+From a desktop with `adb` installed, the repo helper `scripts/tunnel_emulator.sh`
+forwards a chosen emulator's adb port and connects (the SSH target comes from the
+`SSH_HOST` env var — no hostnames/IPs are recorded in the repo):
 
 ```sh
-ssh -f -N -L 15555:localhost:5555 <vm-host>   # tunnel guest adb port
-adb connect localhost:15555
-adb devices                                    # -> localhost:15555  device
+SSH_HOST=<vm-host> scripts/tunnel_emulator.sh [TARGET]
+# TARGET: openmonitor (default, 15555->5555) | openmonitor-2 (15556->5557)
+#         | coreqa-4 (15557->5559) | coreqa-6 (15558->5561)
+#         | coreqa-8 (15559->5563) | coreqa-12 (15560->5565)
 ```
 
-Use `adb -s localhost:15555 …` for targeted commands. The emulator console
-port is 5554 on the VM host (5555 when tunneled as above).
+Equivalently by hand: `ssh -f -N -L <local>:localhost:<adb-port> <vm-host>` then
+`adb connect localhost:<local>`; use `adb -s localhost:<local> …` for targeted
+commands. On the VM host the emulator console port is `<adb-port>-1` (e.g. the
+primary AVD's console is 5554, adb 5555). `vm list` prints each emulator's
+running state plus its tunnel/connect line.
 
 ## Re-provisioning summary
 
