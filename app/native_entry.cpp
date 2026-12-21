@@ -27,6 +27,14 @@
 #include <android/native_activity.h>
 #include <android_native_app_glue.h>
 
+#include <dirent.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+
 #include "imgui.h"
 #include "imgui_impl_android.h"
 #include "imgui_impl_opengl3.h"
@@ -145,6 +153,76 @@ void ShutdownEgl() {
     g_egl_config = nullptr;
 }
 
+// One-shot NET capability diagnostic (issue #2 decision support). SELinux
+// denies /proc/net/* to untrusted_app, so the NET tab degrades to "no
+// interfaces" on modern Android. This logs what the app can actually reach,
+// to decide the data source: (A) the current /proc/net/dev source, (B) the
+// pure-C++ sysfs candidate /sys/class/net/<if>/statistics/rx_bytes, and
+// (C) NETLINK_ROUTE socket reachability. Grep logcat for "NETPROBE".
+// NETLINK_ROUTE is a stable kernel ABI number; defined locally to avoid
+// pulling <linux/netlink.h> into this translation unit.
+#ifndef NETLINK_ROUTE
+#define NETLINK_ROUTE 0
+#endif
+
+void ProbeNetCapability() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    // (A) /proc/net/dev — the current collector's source (expect denial).
+    if (FILE* f = fopen("/proc/net/dev", "re")) {
+        char buf[64];
+        const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[n] = '\0';
+        __android_log_print(ANDROID_LOG_INFO, kLogTag, "NETPROBE /proc/net/dev: OPEN-OK read=%zu", n);
+        fclose(f);
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "NETPROBE /proc/net/dev: OPEN-FAILED errno=%d (%s)", errno, strerror(errno));
+    }
+    // (B) sysfs per-interface counters — the pure-C++ candidate.
+    if (DIR* d = opendir("/sys/class/net")) {
+        char iface[64] = {0};
+        struct dirent* ent;
+        while ((ent = readdir(d)) != nullptr) {
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0 ||
+                strcmp(ent->d_name, "lo") == 0)
+                continue;
+            snprintf(iface, sizeof(iface), "%s", ent->d_name);
+            break;
+        }
+        closedir(d);
+        if (iface[0] == '\0') {
+            __android_log_print(ANDROID_LOG_INFO, kLogTag, "NETPROBE sysfs: dir opened, no non-lo iface");
+        } else {
+            char path[128];
+            snprintf(path, sizeof(path), "/sys/class/net/%s/statistics/rx_bytes", iface);
+            if (FILE* f = fopen(path, "re")) {
+                char buf[32];
+                const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+                buf[n] = '\0';
+                __android_log_print(ANDROID_LOG_INFO, kLogTag, "NETPROBE sysfs %s: OPEN-OK value=%s", path, buf);
+                fclose(f);
+            } else {
+                __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                                    "NETPROBE sysfs %s: OPEN-FAILED errno=%d (%s)", path, errno, strerror(errno));
+            }
+        }
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "NETPROBE /sys/class/net: OPENDIR-FAILED errno=%d (%s)", errno, strerror(errno));
+    }
+    // (C) NETLINK_ROUTE socket reachability — the pure-C++, no-file candidate.
+    const int s = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+    if (s < 0) {
+        __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                            "NETPROBE netlink: SOCKET-FAILED errno=%d (%s)", errno, strerror(errno));
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, kLogTag, "NETPROBE netlink: SOCKET-OK fd=%d", s);
+        close(s);
+    }
+}
+
 void Init(android_app* app) {
     if (g_initialized) return;
     g_app = app;
@@ -187,6 +265,9 @@ void Init(android_app* app) {
     // append-only log (hourly aggregation, 7-day retention). Idempotent;
     // degrades silently (history off) if the log dir cannot be opened.
     om::app::HistoryLoggerStart();
+
+    // One-shot NET capability diagnostic (issue #2 decision support).
+    ProbeNetCapability();
 
     g_initialized = true;
     __android_log_print(ANDROID_LOG_INFO, kLogTag, "initialized (ui_scale=%.2f)", ui_scale);
