@@ -68,6 +68,12 @@ void DrawTabBar(TabShellState& state, UiContext& ctx) {
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         const float tab_w = ImGui::CalcTextSize(TabLabel(tab)).x + 28.0f;
         ImGui::InvisibleButton("##tab", ImVec2(tab_w, bar_h));
+        // Apply the click BEFORE computing the visuals: drawing the highlight
+        // from the pre-click state left the previous tab highlighted for a
+        // whole frame — and with tick-paced redraws, up to a full refresh
+        // interval (issue #24: content switched instantly while the highlight
+        // lagged one tap behind).
+        if (ImGui::IsItemClicked()) state.active = tab;
         const bool active = (state.active == tab);
         const bool hovered = ImGui::IsItemHovered();
         const ImU32 text_color =
@@ -78,7 +84,6 @@ void DrawTabBar(TabShellState& state, UiContext& ctx) {
             dl->AddRectFilled(ImVec2(pos.x, pos.y + bar_h - 2.0f),
                               ImVec2(pos.x + tab_w, pos.y + bar_h),
                               ToU32(TabAccent(tab, colors)));
-        if (ImGui::IsItemClicked()) state.active = tab;
         ImGui::PopID();
         ImGui::SameLine();
     }

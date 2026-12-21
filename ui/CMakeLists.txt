@@ -31,6 +31,10 @@ target_link_libraries(om_implot PUBLIC om_imgui)
 
 file(GLOB_RECURSE OM_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 add_library(om_ui STATIC ${OM_UI_SOURCES})
+# App version from the CMake project version (issue #27: the overlay's
+# version line must not drift from the build). PUBLIC: propagates to
+# om_tests and the app library.
+target_compile_definitions(om_ui PUBLIC OM_APP_VERSION="${PROJECT_VERSION}")
 target_include_directories(om_ui PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/..
   ${CMAKE_CURRENT_SOURCE_DIR}

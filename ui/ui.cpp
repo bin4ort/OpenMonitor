@@ -53,6 +53,14 @@ void OmUiInit(UiContext& ctx, float ui_scale) {
 }
 
 void OmUiFrame(UiContext& ctx, float dt) {
+    // Apply settings refresh-interval changes to the sampler tick rate
+    // (issue #12): the overlay edits settings.refresh_interval_ms, but the
+    // sampler only picks that up through the setter (the ctor takes the
+    // initial value). Compare-and-apply keeps this cheap and idempotent.
+    if (ctx.data && ctx.settings.refresh_interval_ms != ctx.applied_refresh_ms) {
+        ctx.data->SetRefreshIntervalMs(ctx.settings.refresh_interval_ms);
+        ctx.applied_refresh_ms = ctx.settings.refresh_interval_ms;
+    }
     if (ctx.data) ctx.data->Update(dt);
 
     ImGuiViewport* vp = ImGui::GetMainViewport();

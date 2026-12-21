@@ -42,7 +42,9 @@ void DrawSettingsOverlay(bool* p_open, UiSettings& settings, ThemeColors& colors
     // is passed nullptr so it never auto-closes on a stale *p_open (the gear
     // only calls OpenPopup and never sets the bool); we mirror the result back.
     const bool open =
-        ImGui::BeginPopupModal("om_settings_overlay", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::BeginPopupModal("om_settings_overlay", nullptr,
+                               ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoTitleBar);
     if (p_open != nullptr) *p_open = open;
     if (!open) return;
 

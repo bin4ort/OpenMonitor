@@ -175,7 +175,7 @@ public:
     void Resume();
     bool IsPaused() const;
     // Refresh-interval changes take effect from the next wait cycle.
-    void SetRefreshIntervalMs(int ms) noexcept;
+    void SetRefreshIntervalMs(int ms) noexcept override;
     int RefreshIntervalMs() const noexcept;
     // Loopback visibility for the NET tab (SPEC §6 settings toggle):
     // false (default) drops "lo" rows, matching read_net_dev's default.

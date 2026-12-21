@@ -150,6 +150,11 @@ public:
     // (real adapter). Called once per rendered frame from OmUiFrame.
     virtual void Update(float dt_seconds) = 0;
 
+    // Runtime refresh-interval change (settings overlay -> sampler tick
+    // rate, issue #12). Default no-op: placeholder/test sources stay
+    // source-compatible; the real CoreDataSource overrides it.
+    virtual void SetRefreshIntervalMs(int) {}
+
     virtual CpuSample GetCpu() = 0;
     virtual MemSample GetMem() = 0;
     virtual std::span<const ProcessSample> TopProcesses() = 0;

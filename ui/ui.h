@@ -17,13 +17,19 @@
 
 namespace om::ui {
 
-// TODO(M5): replace with the build-stamped openmonitor_version.h via
-// configure_file (SPEC §6). No source URL here on purpose (publish-safe repo).
-constexpr const char* kAppVersion = "0.1.0";
+// Version comes from the CMake project version via a compile definition
+// (OM_APP_VERSION), so the overlay never drifts from the build (issue #27:
+// it was hardcoded at 0.1.0 while the manifest said 0.3.0). The manifest
+// versionName is kept in sync at release time (release checklist).
+#ifndef OM_APP_VERSION
+#define OM_APP_VERSION "0.0.0-unknown"
+#endif
+constexpr const char* kAppVersion = OM_APP_VERSION;
 
 struct UiContext {
     ThemeColors colors;                // dark palette (accent from settings)
     UiSettings settings;               // in-memory only (SPEC §6)
+    int applied_refresh_ms = -1;       // last interval pushed to the sampler (#12)
     TabShellState tabs;                // active tab + overlay state
     std::unique_ptr<IDataSource> data; // placeholder now; core-backed later
     bool simulated = true;             // placeholder data -> "SIMULATED" badge (SPEC §7)
