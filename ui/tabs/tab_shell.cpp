@@ -61,31 +61,50 @@ void DrawTabBar(TabShellState& state, UiContext& ctx) {
     const float bar_h = ImGui::GetFrameHeight() * 1.6f;
     const float text_h = ImGui::GetFontSize();
     const float row_y = ImGui::GetCursorScreenPos().y;
+    constexpr int kTabN = static_cast<int>(Tab::COUNT);
 
-    for (int i = 0; i < static_cast<int>(Tab::COUNT); ++i) {
+    // Pass 1 — submit the hit targets and resolve the click BEFORE drawing
+    // any visuals. IsItemClicked() on each InvisibleButton is the reliable
+    // activation signal (a manual MousePos/MouseClickedPos hit-test did not
+    // fire for synthetic taps — hover worked, activation did not). Capturing
+    // positions/widths/hover here lets Pass 2 draw from the FINAL
+    // state.active, so the frame that receives a tap shows exactly one
+    // highlight (issue #24: the old inline draw left tabs submitted before
+    // the clicked one using the stale state.active, so the previous tab
+    // stayed highlighted for up to a full refresh interval).
+    ImVec2 pos[kTabN];
+    float tab_w[kTabN];
+    bool hovered[kTabN];
+    int clicked = -1;
+    for (int i = 0; i < kTabN; ++i) {
         const Tab tab = static_cast<Tab>(i);
         ImGui::PushID(i);
-        const ImVec2 pos = ImGui::GetCursorScreenPos();
-        const float tab_w = ImGui::CalcTextSize(TabLabel(tab)).x + 28.0f;
-        ImGui::InvisibleButton("##tab", ImVec2(tab_w, bar_h));
-        // Apply the click BEFORE computing the visuals: drawing the highlight
-        // from the pre-click state left the previous tab highlighted for a
-        // whole frame — and with tick-paced redraws, up to a full refresh
-        // interval (issue #24: content switched instantly while the highlight
-        // lagged one tap behind).
-        if (ImGui::IsItemClicked()) state.active = tab;
-        const bool active = (state.active == tab);
-        const bool hovered = ImGui::IsItemHovered();
-        const ImU32 text_color =
-            ToU32(active ? colors.text_bright : (hovered ? colors.text : colors.text_dim));
-        dl->AddText(ImVec2(pos.x + 14.0f, pos.y + (bar_h - text_h) * 0.5f), text_color,
-                    TabLabel(tab));
-        if (active)
-            dl->AddRectFilled(ImVec2(pos.x, pos.y + bar_h - 2.0f),
-                              ImVec2(pos.x + tab_w, pos.y + bar_h),
-                              ToU32(TabAccent(tab, colors)));
+        pos[i] = ImGui::GetCursorScreenPos();
+        tab_w[i] = ImGui::CalcTextSize(TabLabel(tab)).x + 28.0f;
+        ImGui::InvisibleButton("##tab", ImVec2(tab_w[i], bar_h));
+        if (ImGui::IsItemClicked()) clicked = i;
+        hovered[i] = ImGui::IsItemHovered();
         ImGui::PopID();
         ImGui::SameLine();
+    }
+    // Ignore tab clicks while the settings modal owns input (belt and
+    // braces: the modal already blocks input to items behind it).
+    if (clicked >= 0 && !ImGui::IsPopupOpen("om_settings_overlay"))
+        state.active = static_cast<Tab>(clicked);
+
+    // Pass 2 — draw the visuals from the final state.active: exactly one
+    // tab is highlighted this frame.
+    for (int i = 0; i < kTabN; ++i) {
+        const Tab tab = static_cast<Tab>(i);
+        const bool active = (state.active == tab);
+        const ImU32 text_color =
+            ToU32(active ? colors.text_bright : (hovered[i] ? colors.text : colors.text_dim));
+        dl->AddText(ImVec2(pos[i].x + 14.0f, pos[i].y + (bar_h - text_h) * 0.5f), text_color,
+                    TabLabel(tab));
+        if (active)
+            dl->AddRectFilled(ImVec2(pos[i].x, pos[i].y + bar_h - 2.0f),
+                              ImVec2(pos[i].x + tab_w[i], pos[i].y + bar_h),
+                              ToU32(TabAccent(tab, colors)));
     }
 
     // Settings gear pinned to the right edge of the window. Rendered from the

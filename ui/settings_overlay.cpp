@@ -24,6 +24,12 @@ const AccentPreset kAccents[] = {
     {"Coral", {0.96f, 0.52f, 0.45f, 1.0f}},
 };
 
+// Small local helper: theme.cpp's Lighten is file-local, and the settings
+// overlay needs the same lift for control backgrounds (issue #27).
+ImVec4 BgLift(const ImVec4& c, float d) {
+    return ImVec4(std::min(1.0f, c.x + d), std::min(1.0f, c.y + d), std::min(1.0f, c.z + d), c.w);
+}
+
 } // namespace
 
 const AccentPreset* AccentPresets() { return kAccents; }
@@ -73,8 +79,19 @@ void DrawSettingsOverlay(bool* p_open, UiSettings& settings, ThemeColors& colors
     }
 
     // Loopback visibility — consumed by the NET tab when it lands.
+    // The theme sets FrameBg = popup bg with FrameBorderSize 0 (flat look),
+    // which renders an unchecked ImGui checkbox completely invisible on the
+    // popup (issue #27, confirmed on device): give this control an explicit
+    // lifted background + border. CheckMark already comes from the theme
+    // (accent color), so a checked box reads clearly.
     ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, BgLift(colors.panel_bg, 0.14f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, BgLift(colors.panel_bg, 0.20f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, BgLift(colors.panel_bg, 0.24f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
     ImGui::Checkbox("Show loopback (NET tab, later milestone)", &settings.show_loopback);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
 
     // Accent color — re-applies the theme immediately.
     ImGui::Spacing();
