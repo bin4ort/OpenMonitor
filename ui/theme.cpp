@@ -45,7 +45,7 @@ void ApplyTheme(ImGuiStyle& style, const ThemeColors& c) {
     // Dense, flat, btop-like metrics (SPEC §6). ScaleAllSizes() is applied
     // on top of these by OmUiInit for the device scale.
     style.WindowPadding = ImVec2(10, 8);
-    style.FramePadding = ImVec2(8, 4);
+    style.FramePadding = ImVec2(10, 7); // larger touch targets (was 8,4 — too small for fingers)
     style.ItemSpacing = ImVec2(8, 6);
     style.ItemInnerSpacing = ImVec2(6, 4);
     style.IndentSpacing = 16;
@@ -167,7 +167,10 @@ ImFont* LoadUiFont(ImFontAtlas& atlas, float size_px) {
 
 float ComputeUiScale(int density_dpi) {
     if (density_dpi <= 0) density_dpi = 160;
-    return std::clamp(density_dpi / 160.0f, 1.0f, 2.8f);
+    // Physically-correct scale is density/160. The old 2.8 cap made high-density
+    // phones (480-640 dpi) render the entire UI smaller than intended; 4.0 covers
+    // every real device (max Android density bucket is 640 dpi).
+    return std::clamp(density_dpi / 160.0f, 1.0f, 4.0f);
 }
 
 ImVec4 ClearColor(const ThemeColors& colors) {
