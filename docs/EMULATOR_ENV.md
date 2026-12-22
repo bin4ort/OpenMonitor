@@ -6,8 +6,8 @@
 The VM server runs the project's **primary pre-device test target**
 (SPEC.md §11.1/§11.3): a headless Android emulator on KVM, provisioned
 entirely at user level (no root, no system package manager), with its AVD
-disk on the shared NAS Speed array per the user rule (all VM disks live on
-`/mnt/nas/VMs/`, one folder per VM — see `VMs/README.md` on the array).
+disk on the shared NAS array per the user rule (all VM disks live in a
+`VMs/` folder on the array, one folder per VM — see `VMs/README.md` on the array).
 
 Provisioned: 2026-12-19. Verified: emulator boots, `adb` reachable from the
 desktop over an ssh tunnel.
@@ -57,7 +57,7 @@ binary itself resolves fully against the SDK's bundled `lib64/`.
 ## AVD
 
 - Name: `openmonitor`, device definition: `pixel_6` (1080x2400, 420 dpi).
-- `ANDROID_AVD_HOME=/mnt/nas/VMs/openmonitor-emulator` — the AVD disk
+- `ANDROID_AVD_HOME=<VMs dir>/openmonitor-emulator` — the AVD disk
   lives on the NAS per the user rule (SPEC.md §11.3). NFS-backed AVD tested
   working: cold boot ~50 s, warm boot ~10 s, no file-locking or I/O errors.
 - Launch flags: `-no-window -no-audio -no-boot-anim -gpu swiftshader_indirect`
