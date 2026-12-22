@@ -103,7 +103,7 @@ jobs:
       - name: Build universal release APK (signed; single asset — SPEC.md section 8)
         env:
           OM_KEYSTORE: ${{ runner.temp }}/release.keystore
-          OM_KEYSTORE_PASS: ${{ secret…WORD }}
+          OM_KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           OM_KEYSTORE_ALIAS: ${{ secrets.RELEASE_KEYSTORE_ALIAS }}
         run: |
           set -eu
