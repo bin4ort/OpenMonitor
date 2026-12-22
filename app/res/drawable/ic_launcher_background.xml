@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<!-- SPDX-FileCopyrightText: 2026 OpenMonitor contributors -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+      <aapt:attr xmlns:aapt="http://schemas.android.com/aapt"
+                  name="android:fillColor">
+        <gradient android:startX="0" android:startY="0"
+                    android:endX="108" android:endY="108"
+                    android:type="linear">
+          <item android:offset="0" android:color="#FF101426"/>
+          <item android:offset="1" android:color="#FF1D2440"/>
+        </gradient>
+      </aapt:attr>
+    </path>
+</vector>

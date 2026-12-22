@@ -8,7 +8,9 @@
        (alert delivery, 2026-12-20; SPEC.md sections 1 and 8). CI asserts the
        manifest contains no other permissions. -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-  <application android:label="@string/app_name" android:allowBackup="true">
+  <application android:label="@string/app_name" android:allowBackup="true"
+               android:icon="@mipmap/ic_launcher"
+               android:roundIcon="@mipmap/ic_launcher_round">
     <activity android:name="android.app.NativeActivity"
               android:exported="true"
               android:configChanges="orientation|screenSize|keyboardHidden"
