@@ -417,6 +417,9 @@ void CoreDataSource::ResetSamplingState() {
   std::lock_guard<std::mutex> lk(core_mutex_);
   sampler_.reset_delta();
   net_engine_.reset();
+#if defined(__ANDROID__)
+  prev_net_traffic_totals_.reset(); // TrafficStats baseline: first-tick semantics
+#endif
   proc_scanner_.reset();
 }
 
@@ -631,6 +634,18 @@ void CoreDataSource::MapMem(Published& pub, const om::Snapshot& snap) const {
 }
 
 void CoreDataSource::MapNet(Published& pub, double elapsed_s) {
+#if defined(__ANDROID__)
+  // Issue #2 (Android): /proc/net/dev, /sys/class/net and netlink
+  // RTM_GETLINK are all SELinux-denied for untrusted_app (measured — see
+  // app/jni_net.h), so the procfs path below can never produce data on
+  // device. The sanctioned source is android.net.TrafficStats via the
+  // pure-C JNI bridge: device-wide totals feed the aggregate history,
+  // per-interface rows are best-effort (API 31+). Without the JavaVM
+  // handoff the bridge reports unavailable and the tab degrades exactly
+  // as before (SPEC §7). The procfs path stays the host/test path.
+  MapNetTrafficStats(pub, elapsed_s);
+  return;
+#endif
   const om::NetDevSample dev =
       om::read_net_dev(root_, include_loopback_.load(std::memory_order_relaxed));
   const om::NetUsage usage = net_engine_.update(dev, elapsed_s);
@@ -692,6 +707,93 @@ void CoreDataSource::MapNet(Published& pub, double elapsed_s) {
   net_rx_ring_.push(rx_any ? static_cast<float>(rx_agg) : -1.0f);
   net_tx_ring_.push(tx_any ? static_cast<float>(tx_agg) : -1.0f);
 }
+
+#if defined(__ANDROID__)
+void CoreDataSource::MapNetTrafficStats(Published& pub, double elapsed_s) {
+  // Device-wide aggregate (the NET tab's graph + headline): TrafficStats
+  // cumulative totals since boot -> deltas -> B/s, the same rate semantics
+  // the procfs path uses (om::counter_rate via NetTrafficRateBetween).
+  // First tick has no baseline -> unavailable (-1), exactly like every
+  // other delta engine here. The totals include every interface, loopback
+  // included — TrafficStats offers no way to exclude it, and the platform
+  // total is the honest number (SPEC §7: never fabricate).
+  const om::app::NetTrafficTotals cur = om::app::ReadNetTrafficTotals();
+  const om::app::NetTrafficRates agg =
+      om::app::NetTrafficRateBetween(prev_net_traffic_totals_, cur, elapsed_s);
+  prev_net_traffic_totals_ = cur;
+  net_rx_ring_.push(agg.rx_bytes_per_s.has_value()
+                        ? static_cast<float>(*agg.rx_bytes_per_s)
+                        : -1.0f);
+  net_tx_ring_.push(agg.tx_bytes_per_s.has_value()
+                        ? static_cast<float>(*agg.tx_bytes_per_s)
+                        : -1.0f);
+
+  // Per-interface rows: best-effort (API 31+ names + counters). An empty
+  // list is the honest "no rows" state — the tab then shows the device-wide
+  // aggregate only. Rates come from the existing delta engine: the
+  // TrafficStats totals are fed through a synthesized sample so the
+  // name-matching / first-tick / counter-reset semantics are exactly the
+  // tested procfs ones (NetDeltaEngine matches by name, preserving order).
+  const std::vector<om::app::NetIfaceTraffic> ifaces =
+      om::app::ReadNetIfaceTraffic();
+  const bool include_lo = include_loopback_.load(std::memory_order_relaxed);
+  om::NetDevSample dev; // synthesized; non-byte counters stay zero
+  for (const om::app::NetIfaceTraffic& t : ifaces) {
+    // The frozen NetIfaceView cannot represent an unknown cumulative
+    // total (a 0 would render as a fabricated "0 B"), so a half-read
+    // interface is skipped rather than partially rendered (SPEC §7).
+    if (!t.rx_bytes.has_value() || !t.tx_bytes.has_value()) continue;
+    if (!include_lo && om::is_loopback_iface(t.name)) continue;
+    om::NetIfaceEntry e;
+    e.name = t.name;
+    e.counters.rx_bytes = *t.rx_bytes;
+    e.counters.tx_bytes = *t.tx_bytes;
+    dev.ifaces.push_back(std::move(e));
+  }
+  dev.ok = !dev.ifaces.empty();
+  const om::NetUsage usage = net_engine_.update(dev, elapsed_s);
+
+  // Row mapping mirrors MapNet's procfs path (frozen view shapes): names
+  // first, then views; usage.ifaces is aligned index-for-index with the
+  // current sample. TrafficStats exposes no per-iface errors/drops; the
+  // frozen view's zero defaults keep those rows quiet (the tab draws the
+  // err/drop line only when something actually happened).
+  pub.iface_names.reserve(dev.ifaces.size());
+  for (const om::NetIfaceEntry& e : dev.ifaces) {
+    pub.iface_names.push_back(e.name);
+  }
+  pub.ifaces.reserve(dev.ifaces.size());
+  for (size_t i = 0; i < dev.ifaces.size(); ++i) {
+    const om::NetIfaceEntry& e = dev.ifaces[i];
+    om::ui::NetIfaceView v;
+    v.name = pub.iface_names[i];
+    if (i < usage.ifaces.size() && usage.ifaces[i].name == e.name) {
+      if (usage.ifaces[i].rx_bytes_per_s.has_value()) {
+        v.rx_bps = static_cast<float>(*usage.ifaces[i].rx_bytes_per_s);
+      }
+      if (usage.ifaces[i].tx_bytes_per_s.has_value()) {
+        v.tx_bps = static_cast<float>(*usage.ifaces[i].tx_bytes_per_s);
+      }
+    }
+    v.rx_bytes_total = e.counters.rx_bytes;
+    v.tx_bytes_total = e.counters.tx_bytes;
+    pub.ifaces.push_back(v);
+  }
+  pub.net.interfaces = std::span<const om::ui::NetIfaceView>(pub.ifaces);
+
+  // TCP established: /proc/net/tcp is SELinux-denied on Android too, so
+  // this reads as unavailable (-1 -> "-") in practice. Kept so the count
+  // reappears for free if a platform ever allows the read.
+  const std::optional<std::uint64_t> tcp =
+      om::read_net_tcp_established(root_);
+  pub.net.tcp_established =
+      tcp.has_value()
+          ? static_cast<int>(
+                std::min<std::uint64_t>(*tcp,
+                                        static_cast<std::uint64_t>(INT_MAX)))
+          : -1;
+}
+#endif // defined(__ANDROID__)
 
 void CoreDataSource::MapProcs(Published& pub, double elapsed_s) {
   std::vector<om::ProcessRow> rows = proc_scanner_.scan(elapsed_s);

@@ -52,6 +52,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -62,6 +63,9 @@
 #include "core/om_core.hpp"
 #include "core/proc.hpp"
 #include "ui/data_source.h"
+#if defined(__ANDROID__)
+#include "app/jni_net.h" // Android NET source state (issue #2) — host-safe header
+#endif
 
 namespace om::app {
 
@@ -213,6 +217,14 @@ private:
     void MapMem(Published& pub, const om::Snapshot& snap) const;
     // MapNet/MapProcs are non-const: they advance the delta engines' state.
     void MapNet(Published& pub, double elapsed_s);
+#if defined(__ANDROID__)
+    // Android-only NET mapping via android.net.TrafficStats (issue #2):
+    // device-wide deltas feed the aggregate history rings; per-interface
+    // rows are best-effort (API 31+). The procfs MapNet path above stays
+    // the host/test path — read_net_dev is SELinux-denied on device (see
+    // app/jni_net.h for the measured evidence).
+    void MapNetTrafficStats(Published& pub, double elapsed_s);
+#endif
     void MapProcs(Published& pub, double elapsed_s);
     // GPU/NPU (feat/gpu-npu-base): probe-driven sysfs scan each cycle — cheap
     // (a handful of small virtual files), const, no delta state.
@@ -228,6 +240,13 @@ private:
     om::ProcessScanner proc_scanner_;
     om::RingBuffer<float, om::kHistoryCapacity> net_rx_ring_;
     om::RingBuffer<float, om::kHistoryCapacity> net_tx_ring_;
+#if defined(__ANDROID__)
+    // Android NET source state (issue #2, additive): the device-wide
+    // TrafficStats baseline that feeds the aggregate history rings
+    // (MapNetTrafficStats). Dropped by ResetSamplingState like every other
+    // delta baseline (Resume -> first-tick semantics).
+    std::optional<om::app::NetTrafficTotals> prev_net_traffic_totals_;
+#endif
     std::mutex core_mutex_;
 
     // Publication handoff: the sampler thread stores, reader threads load.
