@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.openmonitor"
-    android:versionCode="3"
-    android:versionName="0.3.0">
+    android:versionCode="4"
+    android:versionName="0.4.0">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="37"/>
   <!-- NOTE: POST_NOTIFICATIONS is the ONLY permitted uses-permission entry
        (alert delivery, 2026-12-20; SPEC.md sections 1 and 8). CI asserts the
