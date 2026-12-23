@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 OpenMonitor contributors
 //
-// CPU tab (SPEC §6, user layout update 2026-12-20): headline total + dim meta
-// sub-line + ONE smaller, longer total-load window + a responsive grid of
-// small per-core history graphs (replacing the old per-core bar rows) + the
-// detail rows (governor / max freq / temp) + a frequency strip (per-core MHz
-// cells + per-cluster cpuinfo min/max summary, SPEC §6 frequency meter).
-// Consumes IDataSource only.
+// CPU tab (SPEC §6, user layout updates 2026-12-20 / 2026-12-23): headline
+// total + dim meta sub-line + ONE smaller, longer total-load window + the
+// per-core grid (user spec 2026-12-23: 2 columns default, rows as needed,
+// scrollable when they overflow; each cell = core number + frequency MHz +
+// load percent + sparkline) + the detail rows (governor / max freq / temp) +
+// a frequency strip (per-core MHz cells + per-cluster cpuinfo min/max
+// summary, SPEC §6 frequency meter). Consumes IDataSource only.
 //
 // SPEC §7 degradation (also fixes the issue #9 leaks in this tab): every
 // formatted value checks the sentinel convention (negative / non-finite =
@@ -237,6 +238,12 @@ void DrawCpuTab(IDataSource& data, const ThemeColors& colors) {
         .core_histories = core_histories,
         .current_percent = cpu.per_core_percent,
         .colors = &colors,
+        // Frequency reading per cell (user layout spec 2026-12-23), aligned
+        // to core_count exactly like the percent vector (MapCpu: position i
+        // <-> core id i). columns stays 0 -> planner default 2 (phone);
+        // the hosting "##cpu_grid" child below is the scroll container when
+        // rows overflow (8 cores fit a phone portrait; more scroll).
+        .per_core_freq_mhz = cpu.per_core_freq_mhz,
     };
 
     // Total-load series: the aggregate only. Per-core traces moved out of

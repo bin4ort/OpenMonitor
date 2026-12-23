@@ -78,6 +78,11 @@ public:
         s.max_freq_mhz = max_freq_mhz;
         s.max_temp_c = max_temp_c;
         s.governor = governor;
+        // Additive frequency field (user layout spec 2026-12-23): served only
+        // when the test populated it, so existing cases keep the empty-span
+        // (all "-") behavior.
+        if (!per_core_freq.empty())
+            s.per_core_freq_mhz = std::span<const float>(per_core_freq);
         return s;
     }
 
@@ -114,6 +119,7 @@ public:
     int core_count = 0;
     float total_percent = 0.0f;
     std::vector<float> per_core;
+    std::vector<float> per_core_freq;            // [core_count] MHz, <0 = "-"
     std::vector<std::vector<float>> core_histories; // [core_count]
     std::vector<float> total_history;
     float load_1 = 0.0f;
@@ -138,9 +144,18 @@ public:
         core_count = n;
         core_histories.assign(static_cast<size_t>(std::max(0, n)), {});
         per_core.assign(static_cast<size_t>(std::max(0, n)), 0.0f);
+        // Frequency slots follow the core count; new slots default to the
+        // sentinel (-1 = unavailable), never a fabricated reading.
+        per_core_freq.assign(static_cast<size_t>(std::max(0, n)), -1.0f);
     }
 
-    // Plausible populated device: valid percentages, full 300-sample rings.
+    void SetCoreFreq(int core, float mhz) {
+        if (core >= 0 && core < static_cast<int>(per_core_freq.size()))
+            per_core_freq[static_cast<size_t>(core)] = mhz;
+    }
+
+    // Plausible populated device: valid percentages, full 300-sample rings,
+    // plausible per-core frequencies.
     void PopulateValid() {
         total_percent = 42.5f;
         load_1 = 1.23f;
@@ -149,9 +164,12 @@ public:
         max_freq_mhz = 2400.0f;
         max_temp_c = 45.3f;
         governor = "schedutil";
+        per_core_freq.assign(static_cast<size_t>(std::max(0, core_count)), -1.0f);
         for (int c = 0; c < core_count; ++c) {
             per_core[static_cast<size_t>(c)] =
                 static_cast<float>((c * 37) % 101); // 0..100 spread
+            per_core_freq[static_cast<size_t>(c)] =
+                static_cast<float>(1200 + (c % 5) * 300); // 1200..2400 MHz
             auto& h = core_histories[static_cast<size_t>(c)];
             h.resize(300);
             for (int i = 0; i < 300; ++i)
@@ -272,6 +290,21 @@ int CountCellWindows() {
     return n;
 }
 
+// Find the grid's hosting child window ("##cpu_grid", created by DrawCpuTab).
+// ImGui names child windows "<parent path>/##<name>_<hash>"; the plain frame
+// window ("cpu_tab_test") contains no "##", so it cannot collide. Returns
+// nullptr when the grid band collapsed to zero height.
+ImGuiWindow* FindGridWindow() {
+    ImGuiContext& ctx = *ImGui::GetCurrentContext();
+    for (int i = 0; i < ctx.Windows.Size; ++i) {
+        const ImGuiWindow* w = ctx.Windows[static_cast<std::size_t>(i)];
+        if (w->Name != nullptr && std::strstr(w->Name, "##cpu_grid") != nullptr) {
+            return const_cast<ImGuiWindow*>(w);
+        }
+    }
+    return nullptr;
+}
+
 // Drive `frames` full frames, validating draw-data bounds + finiteness.
 void RunCpuFrames(StubSource& src, int frames) {
     for (int f = 0; f < frames; ++f) {
@@ -286,46 +319,80 @@ void RunCpuFrames(StubSource& src, int frames) {
 TEST_SUITE("cpu tab (headless)") {
 
 // ---------------------------------------------------------------------------
-// Grid planning (pure function — no ImGui context needed).
+// Grid planning (pure function — no ImGui context needed). User layout spec
+// 2026-12-23: TWO columns by default (one for a single core), as many rows as
+// needed; the explicit `columns` knob is the headroom for tablets / many-core
+// devices / NPU-GPU reuse. Rows overflow and scroll instead of compressing.
 // ---------------------------------------------------------------------------
-TEST_CASE("plan: portrait phone area lays out spec core counts") {
+TEST_CASE("plan: phone default is two columns, rows as needed") {
     // ~1040x1240 usable grid area on a 1080x1920 portrait phone.
     constexpr float kW = 1040.0f;
     constexpr float kH = 1240.0f;
     constexpr float kAspect = 16.0f / 9.0f;
-    CHECK(om::ui::widgets::PlanCoreGrid(1, kW, kH, kAspect).cols == 1);
-    CHECK(om::ui::widgets::PlanCoreGrid(1, kW, kH, kAspect).rows == 1);
+    // Single core -> one column (a lone half-width cell would be silly).
+    auto p1 = om::ui::widgets::PlanCoreGrid(1, kW, kH, kAspect);
+    CHECK(p1.cols == 1);
+    CHECK(p1.rows == 1);
+    // Spec core counts -> 2 columns x ceil(cores/2) rows.
     auto p4 = om::ui::widgets::PlanCoreGrid(4, kW, kH, kAspect);
-    CHECK(p4.cols == 2); // spec: 4 cores -> 2x2 portrait
+    CHECK(p4.cols == 2);
     CHECK(p4.rows == 2);
     auto p6 = om::ui::widgets::PlanCoreGrid(6, kW, kH, kAspect);
-    CHECK(p6.cols * p6.rows >= 6);
     CHECK(p6.cols == 2);
     CHECK(p6.rows == 3);
     auto p8 = om::ui::widgets::PlanCoreGrid(8, kW, kH, kAspect);
-    CHECK(p8.cols * p8.rows >= 8);
+    CHECK(p8.cols == 2); // 8 cores fit a phone portrait as 2x4
+    CHECK(p8.rows == 4);
     auto p12 = om::ui::widgets::PlanCoreGrid(12, kW, kH, kAspect);
-    CHECK(p12.cols == 3); // spec: 12 cores -> 3x4 portrait
-    CHECK(p12.rows == 4);
+    CHECK(p12.cols == 2);
+    CHECK(p12.rows == 6);
     auto p24 = om::ui::widgets::PlanCoreGrid(24, kW, kH, kAspect);
-    CHECK(p24.cols == 4); // spec: 24 cores -> 4x6 portrait
-    CHECK(p24.rows == 6);
+    CHECK(p24.cols == 2);
+    CHECK(p24.rows == 12);
+    // Odd counts: the last row may be partially filled, never a third column.
+    auto p5 = om::ui::widgets::PlanCoreGrid(5, kW, kH, kAspect);
+    CHECK(p5.cols == 2);
+    CHECK(p5.rows == 3);
 }
 
-TEST_CASE("plan: landscape band lays out wide/short grids") {
-    // ~1840x560 usable grid band on a 1920x1080 landscape phone.
+TEST_CASE("plan: orientation does not change the default (columns is the knob)") {
+    // ~1840x560 usable grid band on a 1920x1080 landscape phone: the spec's
+    // phone default is two columns regardless of orientation; wide devices
+    // expand via the explicit `columns` argument instead.
     constexpr float kW = 1840.0f;
     constexpr float kH = 560.0f;
     constexpr float kAspect = 16.0f / 9.0f;
     auto p4 = om::ui::widgets::PlanCoreGrid(4, kW, kH, kAspect);
-    CHECK(p4.cols == 4); // spec: 4 cores -> 4x1 landscape
-    CHECK(p4.rows == 1);
-    auto p12 = om::ui::widgets::PlanCoreGrid(12, kW, kH, kAspect);
-    CHECK(p12.cols == 6); // spec: 12 cores -> 6x2 landscape
-    CHECK(p12.rows == 2);
+    CHECK(p4.cols == 2);
+    CHECK(p4.rows == 2);
     auto p24 = om::ui::widgets::PlanCoreGrid(24, kW, kH, kAspect);
-    CHECK(p24.cols == 8); // spec: 24 cores -> 8x3 landscape
-    CHECK(p24.rows == 3);
+    CHECK(p24.cols == 2);
+    CHECK(p24.rows == 12);
+}
+
+TEST_CASE("plan: explicit columns override, clamped to [1, cores]") {
+    constexpr float kW = 1040.0f;
+    constexpr float kH = 1240.0f;
+    constexpr float kAspect = 16.0f / 9.0f;
+    // Tablet / many-core headroom: 8 cores in 4 columns -> 4x2.
+    auto p8x4 = om::ui::widgets::PlanCoreGrid(8, kW, kH, kAspect, 4);
+    CHECK(p8x4.cols == 4);
+    CHECK(p8x4.rows == 2);
+    // One column (narrow list reuse): 8 cores -> 8x1.
+    auto p8x1 = om::ui::widgets::PlanCoreGrid(8, kW, kH, kAspect, 1);
+    CHECK(p8x1.cols == 1);
+    CHECK(p8x1.rows == 8);
+    // columns > cores clamps down to the core count.
+    auto p3x8 = om::ui::widgets::PlanCoreGrid(3, kW, kH, kAspect, 8);
+    CHECK(p3x8.cols == 3);
+    CHECK(p3x8.rows == 1);
+    // columns <= 0 falls back to the phone default (never a crash).
+    auto pn = om::ui::widgets::PlanCoreGrid(8, kW, kH, kAspect, 0);
+    CHECK(pn.cols == 2);
+    CHECK(pn.rows == 4);
+    auto pneg = om::ui::widgets::PlanCoreGrid(8, kW, kH, kAspect, -3);
+    CHECK(pneg.cols == 2);
+    CHECK(pneg.rows == 4);
 }
 
 TEST_CASE("plan: degenerate inputs return an empty plan") {
@@ -335,12 +402,39 @@ TEST_CASE("plan: degenerate inputs return an empty plan") {
     CHECK(om::ui::widgets::PlanCoreGrid(8, 0.0f, 800.0f, kAspect).cols == 0);
     CHECK(om::ui::widgets::PlanCoreGrid(8, 1000.0f, -1.0f, kAspect).cols == 0);
     CHECK(om::ui::widgets::PlanCoreGrid(8, 1000.0f, 800.0f, 0.0f).rows == 0);
+    CHECK(om::ui::widgets::PlanCoreGrid(8, 1000.0f, 800.0f, -1.0f).rows == 0);
     // Cells never exceed the core count in either dimension.
     auto p = om::ui::widgets::PlanCoreGrid(5, 1000.0f, 800.0f, kAspect);
     CHECK(p.cols >= 1);
     CHECK(p.cols <= 5);
     CHECK(p.rows >= 1);
     CHECK(p.rows <= 5);
+}
+
+// ---------------------------------------------------------------------------
+// Cell text formatting (pure — SPEC §7 sentinel convention).
+// ---------------------------------------------------------------------------
+TEST_CASE("cells: core number / frequency / load text per the sentinel rule") {
+    using om::ui::widgets::CoreCellFreqText;
+    using om::ui::widgets::CoreCellLabelText;
+    using om::ui::widgets::CoreCellLoadText;
+    CHECK(CoreCellLabelText(0) == "Core 0");
+    CHECK(CoreCellLabelText(3) == "Core 3");
+    CHECK(CoreCellLabelText(23) == "Core 23");
+    // Frequency: finite and >= 0 -> MHz; sentinel / non-finite -> "-".
+    CHECK(CoreCellFreqText(1800.0f) == "1800 MHz");
+    CHECK(CoreCellFreqText(0.0f) == "0 MHz"); // zero is a valid reading
+    CHECK(CoreCellFreqText(2399.6f) == "2400 MHz");
+    CHECK(CoreCellFreqText(-1.0f) == "-");
+    CHECK(CoreCellFreqText(std::numeric_limits<float>::quiet_NaN()) == "-");
+    CHECK(CoreCellFreqText(std::numeric_limits<float>::infinity()) == "-");
+    // Load: percent, clamped to 0..100; sentinel / non-finite -> "-".
+    CHECK(CoreCellLoadText(42.0f) == "42%");
+    CHECK(CoreCellLoadText(0.0f) == "0%");
+    CHECK(CoreCellLoadText(100.0f) == "100%");
+    CHECK(CoreCellLoadText(150.0f) == "100%"); // clamped, never ">100%"
+    CHECK(CoreCellLoadText(-1.0f) == "-");
+    CHECK(CoreCellLoadText(std::numeric_limits<float>::quiet_NaN()) == "-");
 }
 
 // ---------------------------------------------------------------------------
@@ -618,6 +712,68 @@ TEST_CASE("widget: core grid empty state draws placeholder, no cells") {
     ValidateDrawData();
     CHECK(CountCellWindows() == 0);
     CHECK(CountNonFiniteVertices() == 0);
+}
+
+// ---------------------------------------------------------------------------
+// Grid scroll behavior (user spec 2026-12-23): cells keep the target aspect
+// and are NOT compressed to fit; when the rows overflow the region the
+// HOSTING child window ("##cpu_grid") scrolls. ScrollMax.y (recomputed every
+// End()) is exactly "how much content lies beyond the visible band".
+// ---------------------------------------------------------------------------
+TEST_CASE("grid: 8 cores fit the portrait band; overflow cores scroll") {
+    // Portrait phone: 8 cores as 2x4 fit the grid band without scrolling.
+    {
+        HeadlessUi ui{1080.0f, 1920.0f};
+        StubSource src{8};
+        src.PopulateValid();
+        RunCpuFrames(src, 2);
+        CHECK(CountCellWindows() == 8);
+        ImGuiWindow* grid = FindGridWindow();
+        REQUIRE(grid != nullptr);
+        CHECK(grid->ScrollMax.y == doctest::Approx(0.0f)); // fits, no scroll
+        CHECK(CountNonFiniteVertices() == 0);
+    }
+    // Landscape phone: 24 cores as 2x12 in the short wide band MUST overflow
+    // into a scrollable list (never compressed cells, never dropped cores).
+    {
+        HeadlessUi ui{1920.0f, 1080.0f};
+        StubSource src{24};
+        src.PopulateValid();
+        RunCpuFrames(src, 2);
+        CHECK(CountCellWindows() == 24); // every core still has a cell
+        ImGuiWindow* grid = FindGridWindow();
+        REQUIRE(grid != nullptr);
+        CHECK(grid->ScrollMax.y > 0.0f); // content beyond the band -> scrolls
+        CHECK(CountNonFiniteVertices() == 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cell frequency readings (user spec 2026-12-23): each cell shows the core's
+// current MHz from the additive per_core_freq_mhz field. Sentinels and
+// non-finite values degrade to "-" (SPEC §7) and never reach vertices.
+// ---------------------------------------------------------------------------
+TEST_CASE("cells: frequency readings render, sentinels and NaN safe") {
+    HeadlessUi ui{1080.0f, 1920.0f};
+    StubSource src{8};
+    src.PopulateValid();
+    // Mix healthy readings with every sentinel flavor.
+    src.SetCoreFreq(2, -1.0f);                            // unavailable
+    src.SetCoreFreq(3, std::numeric_limits<float>::quiet_NaN());
+    src.SetCoreFreq(4, std::numeric_limits<float>::infinity());
+    src.SetCoreFreq(5, 0.0f);                             // zero is valid
+    RunCpuFrames(src, 2);
+    CHECK(CountCellWindows() == 8);
+    CHECK(CountNonFiniteVertices() == 0);
+    ValidateDrawData();
+
+    // A frequency span SHORTER than the core count (adapter degradation):
+    // the missing slots render "-", never garbage or an overrun.
+    src.per_core_freq.resize(4);
+    RunCpuFrames(src, 2);
+    CHECK(CountCellWindows() == 8);
+    CHECK(CountNonFiniteVertices() == 0);
+    ValidateDrawData();
 }
 
 } // TEST_SUITE("cpu tab (headless)")

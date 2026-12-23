@@ -25,6 +25,20 @@ const Snapshot& Sampler::tick(double elapsed_s) {
   snap.cpu.intr_rate = usage.intr_rate;
   snap.cpu.ctxt = stat.ctxt;
   snap.cpu.intr = stat.intr;
+
+  // Per-core load fallback (SPEC §7, issue #8): when /proc/stat's cpuN lines
+  // are unreadable — SELinux-blocked for untrusted_app on Android — derive
+  // per-core busy% from cpuidle residency deltas instead. The jiffy engine
+  // stays the authority whenever it has per-core data (never mixed); the
+  // idle engine keeps its own baseline with the same first-tick "unavailable"
+  // semantics, and degrades core-by-core to nullopt where cpuidle is absent
+  // or the numbers fail the sanity rules (the API-37 emulator has no cpuidle
+  // tree at all -> honest "-").
+  if (stat.cores.empty()) {
+    const cpu_idle::Snapshot idle = cpu_idle::read_snapshot(root_);
+    snap.cpu.core_busy_pct = idle_engine_.update(idle, elapsed_s);
+  }
+
   snap.cpu.cpufreq = read_cpufreq(root_);
   snap.cpu.thermal = read_thermal_cpu_soc(root_);
   snap.cpu.loadavg = read_loadavg(root_);

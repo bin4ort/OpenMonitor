@@ -30,6 +30,10 @@
 #include <utility>
 #include <vector>
 
+#include "cpu_idle.h"  // om::cpu_idle::IdleDeltaEngine (Sampler member); this
+                       // header is self-contained (forward-declares
+                       // om::ProcfsRoot), so no circular include.
+
 namespace om {
 
 // ---------------------------------------------------------------------------
@@ -437,7 +441,11 @@ class Sampler {
   [[nodiscard]] bool has_samples() const noexcept { return history_.size() > 0; }
 
   // Drop delta state (next tick reports unavailable rates) and/or history.
-  void reset_delta() noexcept { cpu_engine_.reset(); }
+  // Both delta engines (jiffy + cpuidle) are reset together.
+  void reset_delta() noexcept {
+    cpu_engine_.reset();
+    idle_engine_.reset();
+  }
   void clear_history() noexcept {
     history_ = SnapshotRing{};
     latest_ptr_ = nullptr;
@@ -446,6 +454,11 @@ class Sampler {
  private:
   ProcfsRoot root_;
   CpuDeltaEngine cpu_engine_;
+  // Per-core load fallback for platforms where /proc/stat's cpuN lines are
+  // unreadable (Android SELinux, issue #8): cpuidle residency deltas. Fed
+  // only when the jiffy engine produced no per-core data (SPEC §7 — one
+  // source at a time, never mixed).
+  cpu_idle::IdleDeltaEngine idle_engine_;
   SnapshotRing history_;
   // Points at the newest slot inside history_ (stable storage); null when
   // history is empty. Avoids a per-tick copy of the snapshot.
