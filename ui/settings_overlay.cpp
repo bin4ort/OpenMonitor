@@ -42,6 +42,10 @@ ImVec4 AccentForIndex(int index) {
     return kAccents[static_cast<size_t>((index % n + n) % n)].color;
 }
 
+void SyncActiveMemUnit(const UiSettings& settings) {
+    memfmt::SetActiveUnit(settings.mem_unit);
+}
+
 void DrawSettingsOverlay(bool* p_open, UiSettings& settings, ThemeColors& colors) {
     // The popup stack is the single source of truth; *p_open is a mirror the
     // gear button reads for its active highlight (tab_shell.cpp). BeginPopupModal
@@ -72,6 +76,26 @@ void DrawSettingsOverlay(bool* p_open, UiSettings& settings, ThemeColors& colors
             if (ImGui::Selectable(kRefreshLabels[i], selected)) {
                 settings.refresh_interval_ms = kRefreshOptionsMs[i];
                 current = i;
+            }
+            if (selected) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+
+    // Memory display unit (MEM rework, 2026-12-23): GiB (2^30) default vs
+    // GB (10^9). The MEM tab reads memfmt::ActiveUnit(); the combo keeps the
+    // settings struct and the bridge in sync on every change.
+    ImGui::Spacing();
+    ImGui::Text("Memory units");
+    const char* unit_labels[] = {"GiB (binary)", "GB (decimal)"};
+    const int unit_current = (settings.mem_unit == memfmt::Unit::Gb) ? 1 : 0;
+    if (ImGui::BeginCombo("##mem_unit", unit_labels[unit_current])) {
+        for (int i = 0; i < 2; ++i) {
+            const auto u = (i == 0) ? memfmt::Unit::Gib : memfmt::Unit::Gb;
+            const bool selected = (i == unit_current);
+            if (ImGui::Selectable(unit_labels[i], selected)) {
+                settings.mem_unit = u;
+                SyncActiveMemUnit(settings);
             }
             if (selected) ImGui::SetItemDefaultFocus();
         }
