@@ -3,14 +3,15 @@
 
 # Emulator test environment (VM server)
 
-The VM server runs the project's **primary pre-device test target**
-(SPEC.md §11.1/§11.3): a headless Android emulator on KVM, provisioned
-entirely at user level (no root, no system package manager), with its AVD
-disk on the shared NAS array per the user rule (all VM disks live in a
-`VMs/` folder on the array, one folder per VM — see `VMs/README.md` on the array).
+The VM server runs the project's **pre-device test fleet** (SPEC.md
+§11.1/§11.3): headless Android emulators on KVM — one per guest core count
+(see "Core-count QA emulators" below) — provisioned entirely at user level
+(no root, no system package manager), with AVD disks on the shared NAS array
+per the user rule (all VM disks live in a `VMs/` folder on the array, one
+folder per VM — see `VMs/README.md` on the array).
 
-Provisioned: 2026-12-19. Verified: emulator boots, `adb` reachable from the
-desktop over an ssh tunnel.
+Provisioned: 2026-12-19 (fleet: 2026-12-20). Verified: emulator boots, `adb`
+reachable from the desktop over an ssh tunnel.
 
 ## VM naming
 
@@ -23,11 +24,10 @@ come and go.
 - Shape: `<os>-<arch>-<purpose>[-<instance>]` where useful.
 - Core-count QA emulators (below): `android17-x86_64-coreqa-<N>c`
   (OS=android17, arch=x86_64, purpose=core-count QA, N=guest cores).
-- The two original AVDs were named after the project (`openmonitor`,
-  `openmonitor-2`). Proposed purpose-based replacements — **not applied yet**,
-  they are in active use and renaming is a user/parent decision:
-  - `openmonitor`   -> `android17-x86_64-qa-1`
-  - `openmonitor-2` -> `android17-x86_64-qa-2`
+- The two original project-named AVDs (`openmonitor`, `openmonitor-2`) were
+  removed as deprecated — superseded by the coreqa fleet + physical devices.
+  Their disks, state dirs, the `vm om` subcommand and the `vm-om2` wrapper
+  are gone; the coreqa fleet is the emulator test env now.
 
 ## Provisioned stack (all under `$HOME` on the VM host)
 
@@ -39,7 +39,7 @@ come and go.
 | Platform tools (adb) | 37.0.3 | `~/android-sdk/platform-tools/` |
 | System image | `system-images/android-37.2/default/x86_64` (8.0.0) | `~/android-sdk/system-images/` |
 | User-level shared-lib shims | libbsd 0.12.2, libmd 1.3.0 (extracted from distro packages) | `~/om-libs/` |
-| Emulator log | — | `~/.local/state/om-emulator/emulator.log` |
+| Emulator log | — | `~/.local/state/<avd>/emulator.log` (one per AVD) |
 
 API level notes: `android-37` stable images ship as point releases; the
 newest stable one (**37.2**, `default` AOSP flavor, x86_64) is installed.
@@ -51,17 +51,8 @@ Guest reports `ro.build.version.sdk=37`, `ro.build.version.release=17`
 The emulator launcher links `libbsd.so.0`/`libmd.so.0`, which are not
 installed on this minimal distro image. With no root access the libraries
 were extracted from the distro's own packages into `~/om-libs/` and are put
-on `LD_LIBRARY_PATH` by the `vm om` launcher (see below). The headless qemu
+on `LD_LIBRARY_PATH` by the `vm coreqa` launcher. The headless qemu
 binary itself resolves fully against the SDK's bundled `lib64/`.
-
-## AVD
-
-- Name: `openmonitor`, device definition: `pixel_6` (1080x2400, 420 dpi).
-- `ANDROID_AVD_HOME=<VMs dir>/openmonitor-emulator` — the AVD disk
-  lives on the NAS per the user rule (SPEC.md §11.3). NFS-backed AVD tested
-  working: cold boot ~50 s, warm boot ~10 s, no file-locking or I/O errors.
-- Launch flags: `-no-window -no-audio -no-boot-anim -gpu swiftshader_indirect`
-  (software GL; supports GLES3 as required by SPEC.md §4.2).
 
 ## Core-count QA emulators (coreqa)
 
@@ -103,30 +94,6 @@ vCPUs would need a non-emulator QEMU/KVM guest or real hardware, which is out of
 scope for this user-level emulator toolchain. The 4c/6c instances are the
 distinct core counts available here.
 
-## Lifecycle: `vm om <subcommand>`
-
-The host's `~/.scripts/vm` libvirt domain manager was extended (backup:
-`~/.scripts/vm.bak-20261218-om`) with an `om` subcommand group. It is
-self-contained: no libvirt/sudo involvement.
-
-| Subcommand | Behavior |
-|---|---|
-| `vm om start` | Idempotent headless launch (setsid-detached, log to `~/.local/state/om-emulator/emulator.log`); waits for `sys.boot_completed=1` (default timeout 300 s, `OM_BOOT_TIMEOUT`); reports sdk/release. |
-| `vm om stop` | `adb emu kill` with timeout (default 30 s, `OM_STOP_TIMEOUT`), then TERM/KILL fallback. |
-| `vm om status` | Emulator process state + adb device state + boot props + AVD home + log path. |
-| `vm om logs [N]` | Tail of the emulator log (default 50 lines). |
-| `vm om console` | Not available in headless mode — prints guidance instead. |
-
-All required environment (`JAVA_HOME`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`,
-`ANDROID_AVD_HOME`, `PATH`, `LD_LIBRARY_PATH`) is set by the script itself —
-do not rely on shell rc files.
-
-Implementation note (pitfall found during provisioning): the launch must be
-a *single* async command (`setsid nohup emulator … &`). Wrapping it in a
-subshell or a `cd … && cmd &` AND-list leaves an intermediate bash
-(list-runner) that inherits the calling shell's stdout and waits for the
-emulator — which keeps any calling ssh session open forever.
-
 ## Desktop access (adb over ssh tunnel)
 
 From a desktop with `adb` installed, the repo helper `scripts/tunnel_emulator.sh`
@@ -135,8 +102,7 @@ forwards a chosen emulator's adb port and connects (the SSH target comes from th
 
 ```sh
 SSH_HOST=<vm-host> scripts/tunnel_emulator.sh [TARGET]
-# TARGET: openmonitor (default, 15555->5555) | openmonitor-2 (15556->5557)
-#         | coreqa-4 (15557->5559) | coreqa-6 (15558->5561)
+# TARGET: coreqa-4 (15557->5559) | coreqa-6 (15558->5561)
 #         | coreqa-8 (15559->5563) | coreqa-12 (15560->5565)
 ```
 
@@ -156,11 +122,11 @@ running state plus its tunnel/connect line.
 3. `sdkmanager --install "platform-tools" "emulator"
    "system-images;android-37.2;default;x86_64"` (licenses: the current
    cmdline-tools accept them implicitly; `--licenses` is deprecated).
-4. `avdmanager create avd -n openmonitor -k
+4. `avdmanager create avd -n android17-x86_64-coreqa-<N>c -k
    "system-images;android-37.2;default;x86_64" -d pixel_6` with
-   `ANDROID_AVD_HOME` pointing at the NAS folder.
+   `ANDROID_AVD_HOME` pointing at the NAS folder (one AVD per core count N).
 5. Extract libbsd/libmd into `~/om-libs` if the launcher reports them
-    missing; then manage via `vm om start`.
+    missing; then manage via `vm coreqa <N> start`.
 
 ## Interactive session tooling (`scripts/emulator_session.sh`)
 
@@ -294,7 +260,7 @@ android-37.2 image regardless.
   `scripts/tunnel_emulator.sh` — dead entries would mislead): phone console
   5566 / adb 5567 -> tunnel 15561; tablet console 5568 / adb 5569 ->
   tunnel 15562. If an arm64 host ever appears, these reservations and the
-  `vm om` env-var pattern (`OM_AVD_NAME` / `OM_EMU_PORT` / ...) extend
+  `vm coreqa` env-var pattern (`OM_AVD_NAME` / `OM_EMU_PORT` / ...) extend
   directly.
 
 ### Alternatives (priority order)
@@ -306,9 +272,9 @@ android-37.2 image regardless.
 2. **ARM64 cloud instance with KVM** (e.g. AWS Graviton, GCP T2A). The same
    provisioning recipe as this doc yields a full-speed arm64 emulator
    (arm64 image on arm64 host = KVM acceleration, no TCG penalty); the
-   `vm om` script pattern and the tunnel script transfer unchanged.
+   `vm coreqa` script pattern and the tunnel script transfer unchanged.
 3. **x86_64 fleet for functional QA + artifact-level verification for
-   arm64.** The existing six-instance fleet covers functional/visual QA;
+   arm64.** The existing four-instance coreqa fleet covers functional/visual QA;
    the arm64 build path is verified at the artifact level (below). Runtime
    verification on arm64 is deferred to option 1 or 2.
 

@@ -17,9 +17,8 @@
 # Usage:
 #   SSH_HOST=<your-vm> scripts/emulator_session.sh TARGET <sub> [args]
 #
-#   TARGET   openmonitor | openmonitor-2 | coreqa-4 | coreqa-6 | coreqa-8
-#            | coreqa-12   (mirrors the table in tunnel_emulator.sh - keep
-#            both in sync when the fleet changes)
+#   TARGET   coreqa-4 | coreqa-6 | coreqa-8 | coreqa-12   (mirrors the table
+#            in tunnel_emulator.sh - keep both in sync when the fleet changes)
 #
 #   Subcommands:
 #     open                ensure tunnel + adb connect (idempotent); print serial
@@ -63,7 +62,7 @@ usage() {
   cat >&2 <<EOF
 Usage: SSH_HOST=<your-vm> scripts/emulator_session.sh TARGET <sub> [args]
 
-TARGET: openmonitor | openmonitor-2 | coreqa-4 | coreqa-6 | coreqa-8 | coreqa-12
+TARGET: coreqa-4 | coreqa-6 | coreqa-8 | coreqa-12
 
 Subcommands:
   open                ensure tunnel + adb connect (idempotent); print serial
@@ -89,15 +88,13 @@ SUB="$1"; shift || true
 
 # TARGET -> local tunnel port (mirror of scripts/tunnel_emulator.sh).
 case "$TARGET" in
-  openmonitor)   local_port=15555 ;;
-  openmonitor-2) local_port=15556 ;;
   coreqa-4)      local_port=15557 ;;
   coreqa-6)      local_port=15558 ;;
   coreqa-8)      local_port=15559 ;;
   coreqa-12)     local_port=15560 ;;
   *)
     echo "session: unknown TARGET '$TARGET'" >&2
-    echo "         valid: openmonitor openmonitor-2 coreqa-4 coreqa-6 coreqa-8 coreqa-12" >&2
+    echo "         valid: coreqa-4 coreqa-6 coreqa-8 coreqa-12" >&2
     exit 2
     ;;
 esac
