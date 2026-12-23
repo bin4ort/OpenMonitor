@@ -21,12 +21,12 @@ system-load trace:
            (12 -> 18 px on the 512 canvas).
 
 Emits (single source of truth; regenerate with
-`python3 assets/app-icon/generate_app_icon.py`):
+`python3 assets/icons/generate_app_icon.py`):
 
-  assets/app-icon/app-icon.svg           master tile mark (512, squircle bg)
-  assets/app-icon/app-icon-mark.svg      transparent-background mark (512)
-  assets/app-icon/app-icon-round.svg     circular legacy variant (512)
-  assets/app-icon/preview-512.png        rendered preview (needs rsvg-convert)
+  assets/icons/app-icon.svg           master tile mark (512, squircle bg)
+  assets/icons/app-icon-mark.svg      transparent-background mark (512)
+  assets/icons/app-icon-round.svg     circular legacy variant (512)
+  assets/icons/preview-512.png        rendered preview (needs rsvg-convert)
   app/res/drawable/ic_launcher_foreground.xml   adaptive foreground (108dp)
   app/res/drawable/ic_launcher_background.xml   adaptive background (108dp)
   app/res/drawable/ic_launcher_monochrome.xml   themed-icon silhouette (13+)
@@ -469,10 +469,10 @@ def main():
         '        fill="url(#bg)"/>\n'
         '  <rect x="16" y="16" width="480" height="480" rx="112" fill="none"\n'
         '        stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>\n') + "</svg>\n"
-    write("assets/app-icon/app-icon.svg", tile_svg)
+    write("assets/icons/app-icon.svg", tile_svg)
 
     mark_svg = svg_header() + mark_svg_body(SHADOW_OPACITY_MARK, "") + "</svg>\n"
-    write("assets/app-icon/app-icon-mark.svg", mark_svg)
+    write("assets/icons/app-icon-mark.svg", mark_svg)
 
     round_svg = svg_header() + mark_svg_body(
         SHADOW_OPACITY_TILE,
@@ -483,7 +483,7 @@ def main():
         "    </linearGradient>\n"
         "  </defs>\n"
         f'  <circle cx="{CX:.0f}" cy="{CY:.0f}" r="{S / 2:.0f}" fill="url(#bg)"/>\n') + "</svg>\n"
-    write("assets/app-icon/app-icon-round.svg", round_svg)
+    write("assets/icons/app-icon-round.svg", round_svg)
 
     # Android resources
     write("app/res/drawable/ic_launcher_foreground.xml", foreground_xml())

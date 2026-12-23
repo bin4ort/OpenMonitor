@@ -303,7 +303,12 @@ def _utf8(cp: int) -> str:
 
 
 def main():
-    svg_files = sorted(ICONS_DIR.glob("*.svg"))
+    # UI glyph sources only. The app-icon*.svg files are launcher-icon sources
+    # (the full 512px tile / round / mark variants emitted by
+    # assets/icons/generate_app_icon.py), not monochrome UI glyphs — keep them
+    # out of the font atlas.
+    svg_files = sorted(f for f in ICONS_DIR.glob("*.svg")
+                       if not f.name.startswith("app-icon"))
     if not svg_files:
         sys.exit(f"make_icon_font: no SVG sources in {ICONS_DIR}")
 
