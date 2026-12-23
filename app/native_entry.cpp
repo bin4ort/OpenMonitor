@@ -41,6 +41,7 @@
 
 #include "app/battery_source.h"
 #include "app/history_logger.h"
+#include "app/jni_net.h"
 #include "app/notification_delivery.h"
 #include "app/sampler_hooks.h"
 #include "ui/ui.h"
@@ -265,6 +266,13 @@ void Init(android_app* app) {
     // append-only log (hourly aggregation, 7-day retention). Idempotent;
     // degrades silently (history off) if the log dir cannot be opened.
     om::app::HistoryLoggerStart();
+
+    // NET TrafficStats bridge (issue #2): hand the sanctioned JNI route
+    // (ANativeActivity::vm) to the device-wide traffic bridge. Same
+    // dlopen'd-library constraint as battery/notification — JNI_OnLoad never
+    // runs for a natively loaded NativeActivity library. Null-safe inside;
+    // without it the bridge reports unavailable + the NET tab degrades as before.
+    om::app::SetNetTrafficJavaVM(app->activity->vm);
 
     // One-shot NET capability diagnostic (issue #2 decision support).
     ProbeNetCapability();
