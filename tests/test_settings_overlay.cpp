@@ -331,6 +331,51 @@ TEST_CASE("gear: a single click on the gear opens the overlay (issue #14 fix)") 
     CHECK(OpenPopupDepth() == 1);
 }
 
+TEST_CASE("mem unit: GiB is the default and the overlay renders the toggle") {
+    // State defaults: the settings struct, the utility's default and the
+    // process-wide bridge all start at GiB (the toggle's required default).
+    // Reset the bridge first so test order never leaks state.
+    om::ui::memfmt::SetActiveUnit(om::ui::memfmt::kDefaultUnit);
+    om::ui::UiSettings settings;
+    CHECK(settings.mem_unit == om::ui::memfmt::Unit::Gib);
+    CHECK(om::ui::memfmt::kDefaultUnit == om::ui::memfmt::Unit::Gib);
+    CHECK(om::ui::memfmt::ActiveUnit() == om::ui::memfmt::Unit::Gib);
+
+    // Render the overlay with the popup open: the new "Memory units" combo
+    // must render without faults (the combo item rects are not headlessly
+    // readable, so the state transition below is driven through the exposed
+    // sync function instead of a synthetic click).
+    HeadlessUi ui{1080.0f, 1920.0f};
+    om::ui::ThemeColors colors = om::ui::DarkTheme();
+    bool open = false;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("mem_unit_probe", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::OpenPopup("om_settings_overlay");
+    om::ui::DrawSettingsOverlay(&open, settings, colors);
+    ImGui::End();
+    ImGui::Render();
+    CHECK(open);
+    CHECK(OpenPopupDepth() == 1);
+    CHECK(CountNonFiniteVertices() == 0);
+    ValidateDrawData();
+
+    // Toggle state: flipping the setting and syncing the bridge is exactly
+    // what the combo's Selectable handler does; the MEM tab reads the bridge.
+    settings.mem_unit = om::ui::memfmt::Unit::Gb;
+    om::ui::SyncActiveMemUnit(settings);
+    CHECK(om::ui::memfmt::ActiveUnit() == om::ui::memfmt::Unit::Gb);
+    CHECK(om::ui::memfmt::FormatMib(4800.0f, om::ui::memfmt::ActiveUnit()) == "5.03 GB");
+    settings.mem_unit = om::ui::memfmt::Unit::Gib;
+    om::ui::SyncActiveMemUnit(settings);
+    CHECK(om::ui::memfmt::ActiveUnit() == om::ui::memfmt::Unit::Gib);
+    CHECK(om::ui::memfmt::FormatMib(4800.0f, om::ui::memfmt::ActiveUnit()) == "4.69 GiB");
+}
+
 } // TEST_SUITE
 
 #endif // OM_UI_SETTINGS_TESTS
