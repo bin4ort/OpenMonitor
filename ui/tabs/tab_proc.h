@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // SPDX-FileCopyrightText: 2026 OpenMonitor contributors
 //
-// PROC tab (SPEC §6): headline visible-process count + a sortable process
-// list (NAME / STATE / CPU% / RSS, plus THREADS / UID when the source
-// provides them, plus an ACT kill column — issue #18) + an honest
-// visibility/kill-scope footer (SPEC §7.4). Consumes IDataSource for data;
-// the kill action itself is a UI-layer seam (CanKillProcess / KillProcess
-// below) — deliberately NOT part of the frozen data contract.
+// PROC tab (SPEC §6/§7): on Android an unprivileged app can only enumerate
+// its own UID's processes (kernel hidepid + SELinux — SPEC §7.4), so a
+// process table would show only the monitor itself. The tab therefore
+// degrades gracefully to a centered "PROC is not supported on your device"
+// note. The issue #18 kill seam (CanKillProcess / KillProcess below) is kept
+// dormant (and unit-tested) in case process visibility ever improves; it is
+// deliberately NOT part of the frozen data contract.
 #pragma once
 
 #include "imgui.h"
@@ -19,10 +20,11 @@ class IDataSource;
 
 void DrawProcTab(IDataSource& data, const ThemeColors& colors);
 
-// Issue #18 (PROC kill): the ACT column renders a plain "kill" button per
-// row; tapping it delivers SIGTERM. Kill scope equals visibility scope: an
-// unprivileged app can only signal same-UID processes, and under hidepid=2
-// that is exactly the set the scanner sees (SPEC §7.4).
+// Issue #18 (PROC kill) seam — currently dormant: the PROC tab renders a
+// centered "not supported" note (no killable list), so this seam has no
+// in-app caller; it is kept + tested in case process visibility improves.
+// Kill scope would equal visibility scope: an unprivileged app can only
+// signal same-UID processes (SPEC §7.4).
 //
 // True when `pid` may be signalled from the PROC tab: a positive pid that
 // is not this app's own. The own pid is refused because signalling it would

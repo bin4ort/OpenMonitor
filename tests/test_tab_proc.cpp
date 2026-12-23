@@ -3,24 +3,14 @@
 //
 // PROC tab headless UI tests (ui/tabs/tab_proc.cpp): drive DrawProcTab
 // through real ImGui frames (NewFrame -> draw -> Render -> consume draw
-// data) against a stub IDataSource implementing the FULL frozen contract,
-// covering the SPEC §7 degradation paths: empty process list (normal on a
-// real device — SPEC §7.4), all-unavailable fields (cpu < 0, rss < 0,
-// threads == 0, uid < 0, empty name/state), very long names, a list large
-// enough to exercise the scroll path, and both portrait/landscape layouts.
+// data). The PROC tab degrades to a centered "not supported" note on Android
+// (an unprivileged app can only enumerate its own UID — SPEC §7.4), so these
+// cases verify the note renders gracefully in both orientations and that the
+// tab consumes no process/net data (it renders no list).
 // No GPU/window needed — ImGui runs headless.
 //
-// NOTE: the task brief listed this file as tests/test_proc.cpp, but that
-// path is already taken by the core process-collector tests (part of the
-// green suite). The parallel test_tab_net.cpp naming is used instead;
-// test_proc.cpp is untouched.
-//
-// ACTIVATION: these cases compile only when the test target can see the UI
-// layer (imgui.h + implot.h resolvable, i.e. om_ui linked into om_tests —
-// one line in tests/CMakeLists.txt; see the report). Until then this TU is
-// a no-op and the core suite stays green. The frozen data_source.h contract
-// (ProcessSample threads/uid extension) must be landed for the active build
-// to compile.
+// (Naming note: tests/test_proc.cpp is the core process-collector suite; this
+// file follows the parallel test_tab_net.cpp convention for the PROC tab UI.)
 
 #include <doctest/doctest.h>
 
@@ -47,9 +37,10 @@
 namespace {
 
 // ---------------------------------------------------------------------------
-// Stub data source: implements the FULL frozen IDataSource contract with
-// fixed, test-controlled data. Interned strings live in a deque so every
-// string_view stays valid no matter how many later interns happen.
+// Stub data source: implements the FULL frozen IDataSource contract. The
+// PROC tab no longer consumes process/net data (it renders a centered note),
+// so the span-consumption counters double as a regression check that the tab
+// stays decoupled from the other tabs' data.
 // ---------------------------------------------------------------------------
 class StubSource final : public om::ui::IDataSource {
 public:
@@ -84,26 +75,6 @@ public:
         return std::span<const float>(tx_history);
     }
 
-    // -- test data -----------------------------------------------------------
-
-    // Stable storage for the string_views the samples carry.
-    std::string_view Intern(const std::string& s) {
-        strings.push_back(s);
-        return strings.back();
-    }
-
-    void AddProc(int pid, const std::string& name, const std::string& state, float cpu,
-                 float rss, std::uint64_t threads, int uid) {
-        procs_store.push_back(om::ui::ProcessSample{
-            .pid = pid,
-            .name = Intern(name),
-            .state = Intern(state),
-            .cpu_percent = cpu,
-            .rss_mib = rss,
-            .threads = threads,
-            .uid = uid});
-    }
-
     std::vector<om::ui::ProcessSample> procs_store;
     std::vector<om::ui::NetIfaceView> ifaces_store; // contract completeness
     std::vector<float> rx_history;
@@ -116,9 +87,6 @@ public:
     int rx_history_calls = 0;
     int tx_history_calls = 0;
     int top_processes_calls = 0;
-
-private:
-    std::deque<std::string> strings;
 };
 
 // ---------------------------------------------------------------------------
@@ -192,7 +160,7 @@ void ValidateDrawData() {
             }
         }
     }
-    // Something must have been drawn (headline + empty state guarantee it).
+    // Something must have been drawn (the centered note guarantees it).
     CHECK(total_verts > 0);
 }
 
@@ -204,100 +172,27 @@ void RunProcFrames(StubSource& src, int frames) {
     }
 }
 
-// A plausible mid-size device list (in place, so interned string_views never
-// depend on move semantics). Includes the degradation shapes: unknown
-// threads (0), unavailable uid (-1), idle process at 0.0 cpu.
-void PopulateSource(StubSource& src) {
-    src.AddProc(1, "init", "S", 0.0f, 2.1f, 1, 0);
-    src.AddProc(512, "surfaceflinger", "S", 9.5f, 188.0f, 14, 1000);
-    src.AddProc(641, "system_server", "S", 14.2f, 412.0f, 47, 1000);
-    src.AddProc(1204, "com.android.systemui", "S", 6.0f, 233.0f, 22, 10093);
-    src.AddProc(2387, "org.openmonitor", "R", 2.5f, 96.0f, 9, 10234);
-    src.AddProc(388, "netd", "S", 0.8f, 22.0f, 5, 1000);
-    src.AddProc(4100, "kworker/u16:2", "I", 0.0f, 0.0f, 1, -1); // kernel-ish: uid unknown
-    src.AddProc(4200, "traceapp", "D", 3.3f, 512.5f, 0, -1); // threads unknown
-}
-
 } // namespace
 
 TEST_SUITE("proc tab (headless)") {
 
-TEST_CASE("populated: process list renders (portrait)") {
+TEST_CASE("unsupported note renders gracefully (portrait)") {
     HeadlessUi ui{1080.0f, 1920.0f};
     StubSource src;
-    PopulateSource(src);
     RunProcFrames(src, 3);
-    CHECK(src.top_processes_calls >= 3);
-    // Tab separation: the PROC tab must not touch the net data.
+    // The tab renders a centered note, not a list: it must not consume
+    // process data, and must stay decoupled from the net tabs' data.
+    CHECK(src.top_processes_calls == 0);
     CHECK(src.get_net_calls == 0);
     CHECK(src.rx_history_calls == 0);
     CHECK(src.tx_history_calls == 0);
 }
 
-TEST_CASE("populated: landscape layout renders") {
+TEST_CASE("unsupported note renders gracefully (landscape)") {
     HeadlessUi ui{1920.0f, 1080.0f};
     StubSource src;
-    PopulateSource(src);
     RunProcFrames(src, 3);
-    CHECK(src.top_processes_calls >= 3);
-}
-
-TEST_CASE("empty: no visible processes is a graceful state") {
-    HeadlessUi ui{1080.0f, 1920.0f};
-    StubSource src; // empty process list — NORMAL on a real device (SPEC §7.4)
-    RunProcFrames(src, 3);
-    CHECK(src.top_processes_calls >= 3);
-}
-
-TEST_CASE("degradation: all-unavailable fields render as dashes") {
-    HeadlessUi ui{1080.0f, 1920.0f};
-    StubSource src;
-    // cpu/rss unavailable (<0), threads unknown (0), uid unavailable (<0),
-    // name/state empty.
-    src.AddProc(7, "", "", -1.0f, -1.0f, 0, -1);
-    src.AddProc(8, "mystery", "", -1.0f, 0.0f, 0, -1);
-    RunProcFrames(src, 3);
-    CHECK(src.top_processes_calls >= 3);
-}
-
-TEST_CASE("uid 0 (root) and threads 0 boundaries") {
-    HeadlessUi ui{1080.0f, 1920.0f};
-    StubSource src;
-    src.AddProc(1, "init", "S", 0.1f, 3.0f, 1, 0);  // uid 0 is valid, not "-"
-    src.AddProc(2, "nokn", "S", 0.2f, 4.0f, 0, 1000); // threads 0 -> "-"
-    RunProcFrames(src, 2);
-    CHECK(src.top_processes_calls >= 2);
-}
-
-TEST_CASE("very long process name degrades gracefully") {
-    HeadlessUi ui{1080.0f, 1920.0f};
-    StubSource src;
-    const std::string long_name(300, 'n');
-    src.AddProc(99, long_name, "S", 1.0f, 10.0f, 3, 1000);
-    RunProcFrames(src, 2);
-    CHECK(src.top_processes_calls >= 2);
-}
-
-TEST_CASE("many processes exercise the scroll path") {
-    HeadlessUi ui{1080.0f, 1920.0f};
-    StubSource src;
-    for (int i = 0; i < 60; ++i) {
-        src.AddProc(1000 + i, "proc_name_" + std::to_string(i), "S",
-                    static_cast<float>(i % 17), static_cast<float>(i * 3),
-                    static_cast<std::uint64_t>(i % 13), 10000 + i);
-    }
-    RunProcFrames(src, 3);
-    CHECK(src.top_processes_calls >= 3);
-}
-
-TEST_CASE("large rss values format across MiB/GiB boundary") {
-    HeadlessUi ui{1080.0f, 1920.0f};
-    StubSource src;
-    src.AddProc(1, "small", "S", 1.0f, 512.0f, 2, 1000);
-    src.AddProc(2, "big", "S", 2.0f, 2048.0f, 3, 1000);
-    src.AddProc(3, "huge", "S", 3.0f, 1024.0f * 1024.0f, 4, 1000); // 1 TiB
-    RunProcFrames(src, 2);
-    CHECK(src.top_processes_calls >= 2);
+    CHECK(src.top_processes_calls == 0);
 }
 
 } // TEST_SUITE("proc tab (headless)")
