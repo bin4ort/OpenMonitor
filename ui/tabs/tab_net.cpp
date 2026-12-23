@@ -89,11 +89,14 @@ void DrawIfaceRow(const NetIfaceView& iface, const ThemeColors& colors) {
     ImGui::TextUnformatted(name.data(), name.data() + name.size());
     ImGui::PopStyleColor();
     ImGui::SameLine();
-    ImGui::Text("rx %s \xc2\xb7 tx %s \xc2\xb7 total %s / %s",
-                FormatRate(iface.rx_bps).c_str(),
-                FormatRate(iface.tx_bps).c_str(),
-                FormatTotal(iface.rx_bytes_total).c_str(),
-                FormatTotal(iface.tx_bytes_total).c_str());
+    // TextWrapped (not Text): at high density scales the rate/total line
+    // wraps instead of clipping at the window edge (issue #2 follow-up:
+    // "NET graph needs scaling work" — density cap raised in f3a733b).
+    ImGui::TextWrapped("rx %s \xc2\xb7 tx %s \xc2\xb7 total %s / %s",
+                       FormatRate(iface.rx_bps).c_str(),
+                       FormatRate(iface.tx_bps).c_str(),
+                       FormatTotal(iface.rx_bytes_total).c_str(),
+                       FormatTotal(iface.tx_bytes_total).c_str());
 
     if (iface.rx_errors != 0 || iface.rx_drops != 0 ||
         iface.tx_errors != 0 || iface.tx_drops != 0) {
@@ -105,12 +108,19 @@ void DrawIfaceRow(const NetIfaceView& iface, const ThemeColors& colors) {
     }
 }
 
-void DrawIfaceRows(const NetSample& net, const ThemeColors& colors) {
+void DrawIfaceRows(const NetSample& net, const ThemeColors& colors,
+                   bool aggregate_known) {
     if (net.interfaces.empty()) {
-        // Graceful empty state: /proc/net/dev unreadable, or only loopback
-        // (excluded by default). No crash, no fabricated rows (SPEC §7).
+        // Graceful empty state. Two honest variants (SPEC §7): with a real
+        // device-wide aggregate (Android TrafficStats path, issue #2 —
+        // per-interface rows need API 31+ and resolvable names) say so;
+        // otherwise /proc/net/dev is unreadable, or only loopback is
+        // present (excluded by default). No crash, no fabricated rows.
         ImGui::PushStyleColor(ImGuiCol_Text, colors.text_dim);
-        ImGui::TextUnformatted("no interfaces visible");
+        ImGui::TextUnformatted(
+            aggregate_known
+                ? "device-wide aggregate only \xc2\xb7 per-interface data unavailable"
+                : "no interfaces visible");
         ImGui::PopStyleColor();
         return;
     }
@@ -130,8 +140,15 @@ void DrawNetTab(IDataSource& data, const ThemeColors& colors) {
     // Headline (SPEC §6 top band): aggregate RX rate, big; the dim meta line
     // carries TX, the interface count and the TCP established count.
     // Unavailable values render as "-" (SPEC §7).
-    const std::string rx_str = FormatRate(AggregateRate(rx_hist, net.interfaces, true));
-    const std::string tx_str = FormatRate(AggregateRate(tx_hist, net.interfaces, false));
+    const float rx_agg = AggregateRate(rx_hist, net.interfaces, true);
+    const float tx_agg = AggregateRate(tx_hist, net.interfaces, false);
+    const std::string rx_str = FormatRate(rx_agg);
+    const std::string tx_str = FormatRate(tx_agg);
+    // True when a device-wide aggregate rate is actually known (history
+    // sample >= 0, or per-interface rates to sum). With no interface rows
+    // the empty state uses it to say "aggregate only" instead of the bare
+    // "no interfaces visible" (Android TrafficStats path, issue #2).
+    const bool aggregate_known = rx_agg >= 0.0f || tx_agg >= 0.0f;
 
     ImGui::PushStyleColor(ImGuiCol_Text, colors.text_bright);
     ImGui::PushFont(nullptr, kBaseFontSize * 2.2f);
@@ -147,8 +164,11 @@ void DrawNetTab(IDataSource& data, const ThemeColors& colors) {
     }
     const std::size_t n_ifaces = net.interfaces.size();
     ImGui::PushStyleColor(ImGuiCol_Text, colors.text_dim);
-    ImGui::Text("tx %s \xc2\xb7 %zu interface%s \xc2\xb7 tcp established %s",
-                tx_str.c_str(), n_ifaces, n_ifaces == 1 ? "" : "s", tcp_buf);
+    // TextWrapped: the meta line is the widest fixed string in the tab; at
+    // high density scales it wraps instead of clipping (see DrawIfaceRow).
+    ImGui::TextWrapped("tx %s \xc2\xb7 %zu interface%s \xc2\xb7 tcp established %s",
+                       tx_str.c_str(), n_ifaces, n_ifaces == 1 ? "" : "s",
+                       tcp_buf);
     ImGui::PopStyleColor();
 
     // Middle band: aggregate RX (filled) + TX (thin) history in the net
@@ -180,7 +200,7 @@ void DrawNetTab(IDataSource& data, const ThemeColors& colors) {
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild("##net_ifaces", ImVec2(0.0f, rest.y));
-        DrawIfaceRows(net, colors);
+        DrawIfaceRows(net, colors, aggregate_known);
         ImGui::EndChild();
     } else {
         ImGui::BeginChild("##net_graph", ImVec2(rest.x, rest.y * 0.45f));
@@ -189,7 +209,7 @@ void DrawNetTab(IDataSource& data, const ThemeColors& colors) {
                                    .show_legend = true});
         ImGui::EndChild();
         ImGui::BeginChild("##net_ifaces", ImVec2(0.0f, 0.0f)); // fills the rest
-        DrawIfaceRows(net, colors);
+        DrawIfaceRows(net, colors, aggregate_known);
         ImGui::EndChild();
     }
 }
