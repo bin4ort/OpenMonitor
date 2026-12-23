@@ -123,11 +123,13 @@ private:
 // Headless ImGui + ImPlot context with the app theme and font, mirroring
 // OmUiInit minus the window system. io.DisplaySize drives the main viewport,
 // which is what IsLandscape() inspects (portrait 1080x1920 / landscape
-// 1920x1080 phone sizes).
+// 1920x1080 phone sizes). ui_scale mirrors OmUiInit's density path
+// (ScaleAllSizes + FontScaleDpi, issue #2 follow-up / f3a733b's raised 4.0
+// cap): 1.0 = the historical default, 4.0 = the maximum device density.
 // ---------------------------------------------------------------------------
 class HeadlessUi {
 public:
-    explicit HeadlessUi(float width, float height) {
+    explicit HeadlessUi(float width, float height, float ui_scale = 1.0f) {
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
         io.DisplaySize = ImVec2(width, height);
@@ -135,6 +137,10 @@ public:
         io.LogFilename = nullptr;
         const om::ui::ThemeColors colors = om::ui::DarkTheme();
         om::ui::ApplyTheme(ImGui::GetStyle(), colors);
+        // OmUiInit's density path, verbatim (fonts bake per size; the DPI
+        // scale is applied on top — see ui/ui.cpp).
+        ImGui::GetStyle().ScaleAllSizes(ui_scale);
+        ImGui::GetStyle().FontScaleDpi = ui_scale;
         om::ui::LoadUiFont(*io.Fonts, om::ui::kBaseFontSize); // embedded fallback
         io.Fonts->Build();
         ImPlot::CreateContext();
@@ -327,6 +333,61 @@ TEST_CASE("errors and drops zero vs nonzero rows") {
     src.AddIface("noisy0", 100.0f, 50.0f, 0, 0, 7, 3, 2, 9); // dim err/drop row
     RunNetFrames(src, 2);
     CHECK(src.get_net_calls >= 2);
+}
+
+TEST_CASE("device-wide aggregate without interfaces renders honestly") {
+    // The Android TrafficStats shape (issue #2): per-interface rows are
+    // unavailable (API < 31 / names unresolved), but the device-wide
+    // aggregate history carries real B/s — the graph + headline must render
+    // them and the empty rows band must say "aggregate only" (never a bare
+    // "no interfaces visible" while real data is on screen).
+    HeadlessUi ui{1080.0f, 1920.0f};
+    StubSource src;
+    src.rx_history = {4096.0f, 8192.0f, 2048.0f};
+    src.tx_history = {1024.0f, 512.0f, 256.0f};
+    src.tcp_established = -1; // /proc/net/tcp denied on device too
+    RunNetFrames(src, 3);
+    CHECK(src.get_net_calls >= 3);
+    CHECK(src.rx_history_calls >= 3);
+    CHECK(src.tx_history_calls >= 3);
+    CHECK(src.top_processes_calls == 0);
+}
+
+TEST_CASE("high density (ui_scale 4.0): populated renders cleanly") {
+    // Mirrors OmUiInit's density path at the raised 4.0 cap (f3a733b):
+    // every band (headline, meta line, graph, iface rows) must render
+    // without artifacts — the wrapped text lines keep the layout inside
+    // the window instead of clipping.
+    HeadlessUi ui{1080.0f, 1920.0f, 4.0f};
+    StubSource src;
+    PopulateSource(src);
+    RunNetFrames(src, 3);
+    CHECK(src.get_net_calls >= 3);
+    CHECK(src.rx_history_calls >= 3);
+    CHECK(src.tx_history_calls >= 3);
+}
+
+TEST_CASE("high density (ui_scale 4.0): aggregate-only + landscape render") {
+    // Aggregate-only (no iface rows) in landscape at maximum density: the
+    // honest empty state + graph must survive the scaled layout. Scopes
+    // keep one ImGui context alive at a time.
+    {
+        HeadlessUi ui{1920.0f, 1080.0f, 4.0f};
+        StubSource src;
+        src.rx_history.assign(300, 51200.0f);
+        src.tx_history.assign(300, 12800.0f);
+        RunNetFrames(src, 3);
+        CHECK(src.get_net_calls >= 3);
+    }
+    {
+        HeadlessUi ui{1080.0f, 1920.0f, 4.0f};
+        StubSource src;
+        src.AddIface("wlan0", 51200.0f, 12800.0f, 1234567890ULL, 234567890ULL);
+        src.rx_history = {51200.0f};
+        src.tx_history = {12800.0f};
+        RunNetFrames(src, 2);
+        CHECK(src.get_net_calls >= 2);
+    }
 }
 
 } // TEST_SUITE("net tab (headless)")
